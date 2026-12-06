@@ -627,7 +627,11 @@ export type AiKeyTestResult = {
 // ever sees safe words.
 const KEY_TEST_ERROR_MESSAGES: { pattern: RegExp; message: string }[] = [
   {
-    pattern: /incorrect api key|invalid api key|authentication/i,
+    // AIM-031: Google reports a bad key as "API key not valid. Please
+    // pass a valid API key." — the old pattern never matched it, so a
+    // Google key test showed the generic "Key test failed."
+    pattern:
+      /api key not valid|api key expired|api_key_invalid|incorrect api key|invalid api key|authentication/i,
     message: "Incorrect API key.",
   },
   {

@@ -142,7 +142,7 @@ Notes on the map:
   through the separate exception below, not through
   `MANAGE_USERS`.
 
-Proven by `tests/permissions.test.ts` (9 tests: the owner map,
+Proven by `tests/permissions.test.ts` (11 tests: the owner map,
 each staff map, `adminCan` for owner / staff / plain user).
 
 ## The platform owner

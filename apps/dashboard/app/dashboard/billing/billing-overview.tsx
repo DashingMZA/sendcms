@@ -53,7 +53,15 @@ export function BillingOverview({
   const { t } = useTranslation("billing")
   const { data: subscription, isLoading } =
     useMySubscription(initialSubscription)
-  const { data: plans } = usePublishedPlans()
+  // DSH-411: the plans query can fail (e.g. the api app is down) —
+  // show the failure instead of silently hiding the Free-plan
+  // affordance. The "Change plan" link below stays the way out to
+  // checkout, so no second button with the same label is added here.
+  const {
+    data: plans,
+    isError: plansError,
+    error: plansErrorDetail,
+  } = usePublishedPlans()
   const subscribeFree = useSubscribeFreePlan()
 
   // BIL-120: the empty state's matching affordance — take the
@@ -105,6 +113,11 @@ export function BillingOverview({
               <p className="text-sm text-muted-foreground">
                 {t("noSubscription")}
               </p>
+              {plansError && (
+                <p className="text-sm text-destructive">
+                  {plansErrorDetail.message}
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 {freePlan && (
                   <Button

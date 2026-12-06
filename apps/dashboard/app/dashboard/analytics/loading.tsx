@@ -23,7 +23,7 @@ export default function AnalyticsLoading() {
         </div>
 
         {/* By form + by domain */}
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="flex flex-col gap-4">
             <Skeleton className="h-4 w-32" />
             <Separator />

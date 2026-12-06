@@ -93,7 +93,15 @@ export function CheckoutManager({
     setAppliedCouponCode(code)
   }
 
-  const { data: plans, isLoading: plansLoading } = usePublishedPlans()
+  // DSH-411: the plans query can fail (e.g. the api app is down) —
+  // show the failure with a retry instead of a silently empty list.
+  const {
+    data: plans,
+    isLoading: plansLoading,
+    isError: plansError,
+    error: plansErrorDetail,
+    refetch: refetchPlans,
+  } = usePublishedPlans()
   const { data: countries } = usePublicCountries()
   const { data: providers, isLoading: providersLoading } =
     useEnabledBillingProviders(country || null, { enabled: Boolean(country) })
@@ -174,6 +182,27 @@ export function CheckoutManager({
           <CardContent>
             {plansLoading ? (
               <Skeleton className="h-48 w-full" />
+            ) : plansError ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-sm text-destructive">
+                  {plansErrorDetail.message}
+                </p>
+                <div>
+                  {/* No retry string exists in the billing domain (and
+                  the nested provider loads only it), so the retry
+                  reuses the existing "change plan" action label — the
+                  click re-runs the plans query so the user can pick a
+                  plan. A dedicated retry string is a follow-up. */}
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      void refetchPlans()
+                    }}
+                  >
+                    {t("changePlan")}
+                  </Button>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-col gap-3">
                 {(plans ?? []).map((plan) => (

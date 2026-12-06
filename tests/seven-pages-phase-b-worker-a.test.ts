@@ -717,7 +717,12 @@ describe("Activity page — wiring", () => {
     // sidebar + capability map are consolidation-owned; this page
     // only asserts the wiring it owns — the shell list that feeds
     // the client TranslationProvider.
-    expect(read("apps/admin/lib/i18n.ts")).toContain('"activity",')
+    // I18N-312 (Q6: derive): the shell list is derived from ADMIN_DOMAINS,
+    // so "activity" no longer appears as a literal in apps/admin/lib/i18n.ts.
+    expect(read("packages/i18n/src/load.ts")).toContain('"activity",')
+    expect(read("apps/admin/lib/i18n.ts")).toContain(
+      '...ADMIN_DOMAINS.filter((domain) => domain !== "landing")'
+    )
   })
 
   it("nav key activity exists in en + ur navigation.json (no new nav key needed)", () => {

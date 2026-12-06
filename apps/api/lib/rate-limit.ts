@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { RateLimitScope } from "@sendcms/database"
 import {
   checkAdminApiRateLimit,
+  checkAuthChangeEmailRateLimit,
+  checkAuthChangePasswordRateLimit,
   checkAuthEmailRateLimit,
   checkAuthSignInRateLimit,
   checkAuthSignUpRateLimit,
@@ -167,6 +169,37 @@ export async function enforceAuthEmailRateLimit(
     ip: getClientIp(req),
     email: await readEmailFromBody(req),
     kind,
+  })
+  if (result.allowed) return null
+  return tooManyRequests(result.retryAfterSeconds ?? 60)
+}
+
+// Auth credential changes (SRC-418, Option 1): change-password /
+// change-email, per-user (from the session the step-up gate already
+// fetched) + per-IP. Called from the [...all] route AFTER the
+// step-up gate, so the user id is already known and auth() is not
+// called twice. A null userId (no session — Better Auth itself 401s)
+// still gets the per-IP / unknown bucket, so an anonymous flood is
+// capped before it reaches the handler.
+export async function enforceAuthChangePasswordRateLimit(
+  req: NextRequest,
+  userId: string | null
+): Promise<NextResponse | null> {
+  const result = await checkAuthChangePasswordRateLimit({
+    userId,
+    ip: getClientIp(req),
+  })
+  if (result.allowed) return null
+  return tooManyRequests(result.retryAfterSeconds ?? 60)
+}
+
+export async function enforceAuthChangeEmailRateLimit(
+  req: NextRequest,
+  userId: string | null
+): Promise<NextResponse | null> {
+  const result = await checkAuthChangeEmailRateLimit({
+    userId,
+    ip: getClientIp(req),
   })
   if (result.allowed) return null
   return tooManyRequests(result.retryAfterSeconds ?? 60)

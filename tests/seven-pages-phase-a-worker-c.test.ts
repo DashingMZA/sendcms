@@ -342,8 +342,12 @@ describe("Trials page — wiring", () => {
   })
 
   it("trials domain is registered for server + client translation loading", () => {
+    // I18N-312 (Q6: derive): the shell list is derived from ADMIN_DOMAINS,
+    // so "trials" no longer appears as a literal in apps/admin/lib/i18n.ts.
     expect(read("packages/i18n/src/load.ts")).toContain('"trials",')
-    expect(read("apps/admin/lib/i18n.ts")).toContain('"trials",')
+    expect(read("apps/admin/lib/i18n.ts")).toContain(
+      '...ADMIN_DOMAINS.filter((domain) => domain !== "landing")'
+    )
   })
 
   it("nav key trials exists in en + ur navigation.json (no new nav key needed)", () => {

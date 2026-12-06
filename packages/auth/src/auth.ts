@@ -192,6 +192,16 @@ export function createSendcmsAuth() {
         ipv6Subnet: 128,
       },
     },
+    // SRC-418 (Option 1): Better Auth's built-in limiter is OFF — the
+    // app limiter in the [...all] route is the single owner of the
+    // auth budgets (per-IP + per-email, DB-backed and shared across
+    // instances, one 429 shape). Better Auth's limiter is in-memory
+    // per process and its 3/10 s special rules (sign-in / sign-up /
+    // change-password / change-email) shadow the documented limits,
+    // with a shared `no-trusted-ip` bucket when no client IP resolves.
+    // The app limiter covers change-password / change-email too, so
+    // disabling this leaves no endpoint unlimited.
+    rateLimit: { enabled: false },
     // No fallback value here on purpose: Better Auth fails fast without a
     // secret instead of silently signing with an insecure default.
     secret: process.env.BETTER_AUTH_SECRET,
@@ -240,6 +250,16 @@ export function createSendcmsAuth() {
       requireEmailVerification: true,
       minPasswordLength: 8,
       resetPasswordTokenExpiresIn: 60 * 60, // 1 hour
+      // Q7 (Phase 18): a password reset revokes ALL of the user's
+      // sessions — the same defect class as SEC-306 (credential
+      // change without session revocation). Better Auth runs the
+      // revocation in the same transaction as the password update +
+      // token consumption, so a failed reset revokes nothing. No
+      // fresh session exists to preserve at reset time: the endpoint
+      // returns `{ status: true }` and mints no session (the
+      // dashboard signs the user in afresh afterwards), so revoking
+      // all pre-change sessions is exactly "revoke others only".
+      revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
         await sendPasswordResetEmail({
           user,
@@ -257,12 +277,30 @@ export function createSendcmsAuth() {
         // Audit the reset (best-effort — logAudit never throws). The
         // actor is the user themself, so userId is set (the old inline
         // write omitted it, recording the reset as a system action).
+        // Q7: the reset also changed the credential and revoked the
+        // user's sessions (revokeSessionsOnPasswordReset), so it logs
+        // the same two rows a password change logs — the hook runs
+        // only on success, after the password save + revocation.
         await logAudit({
           userId: user.id,
           action: "UPDATE",
           resourceType: "USER",
           resourceId: user.id,
           detail: { event: "password-reset" },
+        })
+        await logAudit({
+          userId: user.id,
+          action: "UPDATE",
+          resourceType: "USER",
+          resourceId: user.id,
+          detail: { event: "password-changed" },
+        })
+        await logAudit({
+          userId: user.id,
+          action: "UPDATE",
+          resourceType: "USER",
+          resourceId: user.id,
+          detail: { event: "sessions-revoked" },
         })
       },
     },

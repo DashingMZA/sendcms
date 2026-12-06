@@ -17,6 +17,8 @@ export type { AuditLogInput } from "./audit"
 // without pulling those into their import graph.
 export {
   checkAdminApiRateLimit,
+  checkAuthChangeEmailRateLimit,
+  checkAuthChangePasswordRateLimit,
   checkAuthEmailRateLimit,
   checkAuthSignInRateLimit,
   checkAuthSignUpRateLimit,
@@ -25,6 +27,8 @@ export {
   checkTestEmailRateLimit,
   DEFAULT_ADMIN_API_HOUR_LIMIT,
   DEFAULT_ADMIN_API_MINUTE_LIMIT,
+  DEFAULT_AUTH_CHANGE_MINUTE_PER_IP,
+  DEFAULT_AUTH_CHANGE_MINUTE_PER_USER,
   DEFAULT_AUTH_SIGNIN_MINUTE_PER_EMAIL_LIMIT,
   DEFAULT_AUTH_SIGNIN_MINUTE_PER_IP_LIMIT,
   DEFAULT_RATE_LIMIT_CONFIG,

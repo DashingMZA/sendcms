@@ -121,3 +121,20 @@ describe("verify-email handler handles rejections (SRC-106)", () => {
     expect(handler).toContain("} finally {")
   })
 })
+
+// Phase 18 (SRC-418 Option 1 + Q7 reset revocation): static guards on
+// the Better Auth config. The runtime behaviour is pinned by the V3
+// construction probe (working papers) and the scratch-DB live probe;
+// these guards catch a regression that silently re-enables the
+// built-in limiter or drops the reset revocation.
+describe("Better Auth config: built-in limiter off, reset revokes sessions (SRC-418 / Q7)", () => {
+  const authSource = readFileSync("packages/auth/src/auth.ts", "utf8")
+
+  it("disables Better Auth's built-in rate limiter (SRC-418, Option 1)", () => {
+    expect(authSource).toContain("rateLimit: { enabled: false }")
+  })
+
+  it("revokes all sessions on password reset (Q7)", () => {
+    expect(authSource).toContain("revokeSessionsOnPasswordReset: true")
+  })
+})

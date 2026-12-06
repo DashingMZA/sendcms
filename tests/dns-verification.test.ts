@@ -272,3 +272,161 @@ describe("lookupTxtRecords", () => {
     }
   })
 })
+
+describe("lookupIpAddresses CNAME handling (SEC-308)", () => {
+  const CHALLENGE = "tok-123"
+
+  function metaBody(token: string) {
+    return `<html><head><meta name="sendcms-verification" content="${token}"></head>`
+  }
+
+  const dohOk = (answers: unknown[]) => ({
+    ok: true,
+    json: async () => ({ Status: 0, Answer: answers }),
+  })
+
+  function okPinnedGet() {
+    return vi.fn(async (): Promise<PinnedFetchResult> => ({
+      status: 200,
+      location: null,
+      body: metaBody(CHALLENGE),
+    }))
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("refuses a CNAME-only answer and never fetches", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(dohOk([{ type: 5, data: "internal.example" }]))
+    vi.stubGlobal("fetch", fetchMock)
+    const pinnedGet = okPinnedGet()
+    const result = await checkVerification(
+      "example.com",
+      "META_TAG",
+      CHALLENGE,
+      {
+        pinnedGet,
+      }
+    )
+    expect(result.ok).toBe(false)
+    expect(pinnedGet).not.toHaveBeenCalled()
+    // A and AAAA on both endpoints: the stub must answer all 4 calls.
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it("uses the A record when the answer mixes CNAME-first + A", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const type = new URL(url).searchParams.get("type")
+        if (type === "A") {
+          return dohOk([
+            { type: 5, data: "cname.example.com" },
+            { type: 1, data: "93.184.216.34" },
+          ])
+        }
+        return dohOk([])
+      })
+    )
+    const pinnedGet = okPinnedGet()
+    const result = await checkVerification(
+      "example.com",
+      "META_TAG",
+      CHALLENGE,
+      {
+        pinnedGet,
+      }
+    )
+    expect(result).toEqual({ ok: true })
+    expect(pinnedGet).toHaveBeenCalledWith({
+      hostname: "example.com",
+      ip: "93.184.216.34",
+      path: "/",
+    })
+    expect(pinnedGet).not.toHaveBeenCalledWith(
+      expect.objectContaining({ ip: "cname.example.com" })
+    )
+  })
+
+  it("uses the AAAA record when the answer mixes CNAME + AAAA", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const type = new URL(url).searchParams.get("type")
+        if (type === "AAAA") {
+          return dohOk([
+            { type: 5, data: "cname.example.com" },
+            { type: 28, data: "2606:4700:4700::1111" },
+          ])
+        }
+        return dohOk([])
+      })
+    )
+    const pinnedGet = okPinnedGet()
+    const result = await checkVerification(
+      "example.com",
+      "META_TAG",
+      CHALLENGE,
+      {
+        pinnedGet,
+      }
+    )
+    expect(result).toEqual({ ok: true })
+    expect(pinnedGet).toHaveBeenCalledWith({
+      hostname: "example.com",
+      ip: "2606:4700:4700::1111",
+      path: "/",
+    })
+  })
+
+  it("ignores DNSSEC noise and uses the A record", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return dohOk([
+          {
+            type: 46,
+            data: "example.com. 300 IN RRSIG A 8 2 300 ...",
+          },
+          { type: 1, data: "93.184.216.34" },
+        ])
+      })
+    )
+    const pinnedGet = okPinnedGet()
+    const result = await checkVerification(
+      "example.com",
+      "META_TAG",
+      CHALLENGE,
+      {
+        pinnedGet,
+      }
+    )
+    expect(result).toEqual({ ok: true })
+    expect(pinnedGet).toHaveBeenCalledWith({
+      hostname: "example.com",
+      ip: "93.184.216.34",
+      path: "/",
+    })
+  })
+
+  it("refuses a CNAME to a private-looking name when there is no address record", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(dohOk([{ type: 5, data: "metadata.google.internal" }]))
+    vi.stubGlobal("fetch", fetchMock)
+    const pinnedGet = okPinnedGet()
+    const result = await checkVerification(
+      "example.com",
+      "META_TAG",
+      CHALLENGE,
+      {
+        pinnedGet,
+      }
+    )
+    expect(result.ok).toBe(false)
+    expect(pinnedGet).not.toHaveBeenCalled()
+  })
+})

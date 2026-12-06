@@ -102,6 +102,43 @@ describe("error mapping (AIM-004 / AIM-023 / SRC-225)", () => {
       isAiAuthFailure(Object.assign(new Error("x"), { statusCode: 500 }))
     ).toBe(false)
   })
+
+  it("maps a Google 400 invalid-key error to auth, other 400s stay provider (AIM-031)", () => {
+    const googleBadKey = () =>
+      Object.assign(
+        new Error("API key not valid. Please pass a valid API key."),
+        { statusCode: 400 }
+      )
+    expect(classifyAiCallError(googleBadKey())).toEqual({
+      kind: "auth",
+      status: 502,
+    })
+    expect(isAiAuthFailure(googleBadKey())).toBe(true)
+    expect(mapAiCallError(googleBadKey(), "google").message).toContain(
+      "key was rejected"
+    )
+    const expired = Object.assign(
+      new Error("API key expired. Please renew the API key."),
+      { statusCode: 400 }
+    )
+    expect(classifyAiCallError(expired)).toEqual({ kind: "auth", status: 502 })
+    const malformed = Object.assign(
+      new Error("The request body is malformed"),
+      { statusCode: 400 }
+    )
+    expect(classifyAiCallError(malformed)).toEqual({
+      kind: "provider",
+      status: 502,
+    })
+    const badConfig = Object.assign(
+      new Error("GenerateContentRequest.contents: must not be empty"),
+      { statusCode: 400 }
+    )
+    expect(classifyAiCallError(badConfig)).toEqual({
+      kind: "provider",
+      status: 502,
+    })
+  })
 })
 
 describe("cost attribution (DB-033)", () => {

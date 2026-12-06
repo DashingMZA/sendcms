@@ -326,8 +326,13 @@ describe("Plans & Subscriptions — i18n", () => {
   })
 
   it("registers the domain for server + client translation loading", () => {
+    // I18N-312 (Q6: derive): the shell list is derived from ADMIN_DOMAINS,
+    // so "plans-subscriptions" no longer appears as a literal in
+    // apps/admin/lib/i18n.ts.
     expect(read("packages/i18n/src/load.ts")).toContain('"plans-subscriptions"')
-    expect(read("apps/admin/lib/i18n.ts")).toContain('"plans-subscriptions"')
+    expect(read("apps/admin/lib/i18n.ts")).toContain(
+      '...ADMIN_DOMAINS.filter((domain) => domain !== "landing")'
+    )
   })
 
   it("keeps table strings in plans.json / subscriptions.json (no duplicates)", () => {

@@ -75,6 +75,23 @@ export function classifyAiCallError(err: unknown): ClassifiedAiCallError {
     if (status === 503 || status === 529)
       return { kind: "overloaded", status: 503 }
     if (status >= 500) return { kind: "provider", status: 502 }
+    if (status === 400) {
+      // AIM-031: Google reports a bad key as 400 INVALID_ARGUMENT
+      // ("API key not valid. Please pass a valid API key.") — the
+      // only usable signal is the message, and only key-specific
+      // patterns may match here. A bare `authentication|unauthorized`
+      // arm would auto-disable a good key on a non-key 400 that
+      // happens to mention auth. Every other 400 stays `provider`.
+      const message = err instanceof Error ? err.message : ""
+      if (
+        /api key not valid|api key expired|api_key_invalid|incorrect api key|invalid api key/i.test(
+          message
+        )
+      ) {
+        return { kind: "auth", status: 502 }
+      }
+      return { kind: "provider", status: 502 }
+    }
     return { kind: "provider", status: 502 }
   }
   const name =

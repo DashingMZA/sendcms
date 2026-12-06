@@ -493,6 +493,33 @@ describe("AIM-003: auto-disable after repeated provider rejections", () => {
     expect((await testUserAiKey("user-1", "openai")).ok).toBe(true)
     expect((await listUserAiKeys("user-1"))[0].authFailureCount).toBe(0)
   })
+
+  it("disables the key after 3 Google 400 invalid-key failures (AIM-031)", async () => {
+    await setUserAiBillingMode("user-1", "BYOK")
+    await saveUserAiKey("user-1", {
+      provider: "google",
+      apiKey: BYOK_KEY,
+      termsAcknowledged: true,
+    })
+    const googleBadKey = () =>
+      Object.assign(
+        new Error("API key not valid. Please pass a valid API key."),
+        { statusCode: 400 }
+      )
+    for (let i = 0; i < 3; i++) {
+      mockGenerateText.mockRejectedValueOnce(googleBadKey())
+      const result = await testUserAiKey("user-1", "google")
+      expect(result.ok).toBe(false)
+      expect(result.error).toBe("Incorrect API key.")
+    }
+    const [key] = await listUserAiKeys("user-1")
+    expect(key.authFailureCount).toBe(3)
+    expect(key.isEnabled).toBe(false)
+    // A disabled key never resolves — no fallback to the platform key.
+    await expect(
+      resolveAiModelForUser("user-1", { purpose: "suggest-fields" })
+    ).rejects.toMatchObject({ status: 503 })
+  })
 })
 
 describe("TST-014: handleApiError mapping", () => {

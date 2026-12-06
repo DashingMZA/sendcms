@@ -1,8 +1,35 @@
-import { db } from "@sendcms/database"
+import { AuditAction, AuditResource, db } from "@sendcms/database"
 
 import { ApiError } from "@sendcms/shared"
+import { logAudit } from "@sendcms/security"
 
 import { SetLocaleSchema } from "./validators"
+
+/**
+ * Audit a successful self-service password change (SEC-306): the
+ * credential change itself plus the session revocation the route
+ * forced (`revokeOtherSessions: true`). The route calls this only
+ * when Better Auth reports success, so a failed change (wrong current
+ * password) writes nothing. Precedent: `revokeUserSessions` in the
+ * admin-users module logs `sessions-revoked`; `onPasswordReset` in
+ * the auth package logs `password-reset`.
+ */
+export async function auditPasswordChange(userId: string): Promise<void> {
+  await logAudit({
+    userId,
+    action: AuditAction.UPDATE,
+    resourceType: AuditResource.USER,
+    resourceId: userId,
+    detail: { event: "password-changed" },
+  })
+  await logAudit({
+    userId,
+    action: AuditAction.UPDATE,
+    resourceType: AuditResource.USER,
+    resourceId: userId,
+    detail: { event: "sessions-revoked" },
+  })
+}
 
 export async function lookupUserByEmail(email: string) {
   const normalized = email.trim().toLowerCase()

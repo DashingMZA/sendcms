@@ -563,6 +563,67 @@ export async function checkAuthEmailRateLimit(input: {
   })
 }
 
+// Auth credential changes (SRC-418, Option 1): change-password and
+// change-email were limited ONLY by Better Auth's 3/10 s special
+// rule. With Better Auth's limiter disabled, the app limiter owns
+// them: per-user (10/min — the 10/min/email shape, keyed on the
+// authenticated user instead of an email) + per-IP (20/min). The
+// limits are constants, not config — same first-pass rule as the
+// test-email / send-reply budgets above (the config reader is owned
+// by the DOC-018 fix). No IP + no user → the per-endpoint unknown
+// bucket (SRC-327).
+export const DEFAULT_AUTH_CHANGE_MINUTE_PER_USER = 10
+export const DEFAULT_AUTH_CHANGE_MINUTE_PER_IP = 20
+
+async function checkAuthChangeRateLimit(input: {
+  userId?: string | null
+  ip?: string | null
+  subject: string
+  now?: Date
+}): Promise<RateLimitResult> {
+  if (input.userId) {
+    const userResult = await checkRateLimit({
+      scope: RateLimitScope.AUTH,
+      subject: `${input.subject}-user:${input.userId}`,
+      minuteLimit: DEFAULT_AUTH_CHANGE_MINUTE_PER_USER,
+      hourLimit: null,
+      now: input.now,
+    })
+    if (!userResult.allowed) return userResult
+  }
+  const ipResult = await checkAuthIpBucket({
+    ip: input.ip,
+    subject: `${input.subject}-ip:${input.ip?.trim()}`,
+    minuteLimit: DEFAULT_AUTH_CHANGE_MINUTE_PER_IP,
+    now: input.now,
+  })
+  if (ipResult) return ipResult
+  if (!input.userId) {
+    return checkAuthUnknownBucket({
+      subject: `${input.subject}-ip:unknown`,
+      minuteLimit: DEFAULT_AUTH_CHANGE_MINUTE_PER_IP,
+      now: input.now,
+    })
+  }
+  return { allowed: true, minuteCount: 0, hourCount: 0 }
+}
+
+export async function checkAuthChangePasswordRateLimit(input: {
+  userId?: string | null
+  ip?: string | null
+  now?: Date
+}): Promise<RateLimitResult> {
+  return checkAuthChangeRateLimit({ ...input, subject: "change-password" })
+}
+
+export async function checkAuthChangeEmailRateLimit(input: {
+  userId?: string | null
+  ip?: string | null
+  now?: Date
+}): Promise<RateLimitResult> {
+  return checkAuthChangeRateLimit({ ...input, subject: "change-email" })
+}
+
 // Email-sending routes (EML-003): test-email and send-reply are
 // authenticated, so they are keyed per-user (one account flooding)
 // plus per-resource (one form / one submission hammered). The limits

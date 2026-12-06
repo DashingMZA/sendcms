@@ -180,8 +180,12 @@ describe("jobs i18n domain", () => {
   })
 
   it("registers the jobs domain for server and shell loading", () => {
+    // I18N-312 (Q6: derive): the shell list is derived from ADMIN_DOMAINS,
+    // so "jobs" no longer appears as a literal in apps/admin/lib/i18n.ts.
     expect(read("packages/i18n/src/load.ts")).toContain('"jobs",')
-    expect(read("apps/admin/lib/i18n.ts")).toContain('"jobs",')
+    expect(read("apps/admin/lib/i18n.ts")).toContain(
+      '...ADMIN_DOMAINS.filter((domain) => domain !== "landing")'
+    )
   })
 
   it("keeps the i18n doc counts at the validator's numbers (60 files, 2475 keys)", () => {

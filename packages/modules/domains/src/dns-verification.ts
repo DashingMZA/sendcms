@@ -1,5 +1,6 @@
 import https from "node:https"
 import type { IncomingMessage } from "node:http"
+import net from "node:net"
 import { ApiError } from "@sendcms/shared"
 import type { DomainVerificationMethod } from "@sendcms/database"
 
@@ -195,7 +196,18 @@ async function lookupIpAddresses(hostname: string): Promise<string[]> {
         const body = (await res.json()) as DohJson
         if (body.Status !== 0) continue
         for (const answer of body.Answer ?? []) {
-          if (typeof answer.data === "string") ips.push(answer.data)
+          // SEC-308: only A (1) / AAAA (28) answers are IP addresses.
+          // A CNAME (5) target is a hostname and DNSSEC noise (46)
+          // is signature text — neither may reach the SSRF pin as
+          // an "IP". An AAAA record surfacing in the A query is
+          // still a valid IP literal, so 1 and 28 are accepted in
+          // both loops.
+          if (
+            (answer.type === 1 || answer.type === 28) &&
+            typeof answer.data === "string"
+          ) {
+            ips.push(answer.data)
+          }
         }
       } catch {
         // Resolver unreachable — the next endpoint/type is tried.
@@ -217,6 +229,12 @@ export async function pinnedHttpsGet(args: {
   path: string
 }): Promise<PinnedFetchResult> {
   const { hostname, ip, path } = args
+  // SEC-308: defence-in-depth — the connection target must be an IP
+  // literal. A hostname here would be resolved by the system
+  // resolver, bypassing the SSRF pin entirely.
+  if (net.isIP(ip) === 0) {
+    throw new ApiError(`${hostname} does not resolve to an IP address.`, 502)
+  }
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -275,7 +293,21 @@ async function fetchOwnSite(
   ): Promise<{ ok: true; ip: string } | { ok: false; reason: string }> {
     const ips = await resolveIps(hostname)
     if (ips.length === 0) {
-      return { ok: false, reason: `Could not resolve ${hostname}.` }
+      // SEC-308: the name may have resolved — to a CNAME, not an
+      // address — so "Could not resolve" would be misleading.
+      return {
+        ok: false,
+        reason: `${hostname} does not resolve to an IP address.`,
+      }
+    }
+    // SEC-308: the choke point every hop passes through, and the
+    // boundary where the `resolveIps` seam injects values — the
+    // chosen value must be an IP literal, never a hostname.
+    if (ips.some((ip) => net.isIP(ip) === 0)) {
+      return {
+        ok: false,
+        reason: `${hostname} does not resolve to an IP address.`,
+      }
     }
     if (ips.some(isPrivateIp)) {
       return {

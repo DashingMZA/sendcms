@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth, betterAuth } from "@/lib/auth"
+import { forceRevokeOtherSessions } from "@/lib/auth-session"
 import {
+  enforceAuthChangeEmailRateLimit,
+  enforceAuthChangePasswordRateLimit,
   enforceAuthEmailRateLimit,
   enforceAuthSignInRateLimit,
   enforceAuthSignUpRateLimit,
@@ -16,6 +19,7 @@ import {
   findStepUpVerification,
   type StepUpAction,
 } from "@sendcms/security"
+import { auditPasswordChange } from "@sendcms/users"
 
 // Better Auth handler — serves /api/auth/* (incl. /callback/google).
 // The Google redirect URI stays `<APP_URL>/api/auth/callback/google`,
@@ -183,48 +187,75 @@ function sensitiveActionForPath(path: string): StepUpAction | null {
 }
 
 export const GET = (req: NextRequest) => withCorsSafe(req, handlers.GET)
+
+// Rate-limited auth POSTs (Phase 16, Wave 1: SEC-008 / SEC-203 /
+// EML-003), before Better Auth sees the request. Every endpoint
+// that creates accounts or sends mail is gated per-IP + per-email:
+// sign-in, sign-up, password reset (forget / request / reset —
+// reset-password carries no email, so it gets the per-IP bucket
+// only), verification mail, and OAuth initiation. GETs (OAuth
+// callbacks, session reads) and verify-email are not limited.
+// Extracted so the POST handler stays thin (SRC-420).
+async function enforceAuthRateLimit(
+  req: NextRequest,
+  path: string
+): Promise<NextResponse | null> {
+  if (path.endsWith("/sign-in/email")) {
+    return enforceAuthSignInRateLimit(req)
+  } else if (path.endsWith("/sign-up/email")) {
+    return enforceAuthSignUpRateLimit(req)
+  } else if (
+    path.endsWith("/forget-password") ||
+    path.endsWith("/request-password-reset") ||
+    path.endsWith("/reset-password")
+  ) {
+    return enforceAuthEmailRateLimit(req, "reset")
+  } else if (path.endsWith("/send-verification-email")) {
+    return enforceAuthEmailRateLimit(req, "verify")
+  } else if (
+    path.endsWith("/sign-in/social") ||
+    path.endsWith("/sign-up/social")
+  ) {
+    return enforceAuthEmailRateLimit(req, "social")
+  }
+  return null
+}
+
+// SRC-418 (Option 1): the credential-change endpoints are gated
+// per-user + per-IP by the app limiter (Better Auth's own limiter is
+// disabled, so nothing else caps them). Runs AFTER the step-up gate
+// so the user id comes from the session already fetched there —
+// auth() is not called twice. A request without a proof is 403'd
+// before it consumes rate-limit budget.
+async function enforceAuthChangeRateLimit(
+  req: NextRequest,
+  path: string,
+  userId: string | null
+): Promise<NextResponse | null> {
+  if (path.endsWith("/change-password")) {
+    return enforceAuthChangePasswordRateLimit(req, userId)
+  } else if (path.endsWith("/change-email")) {
+    return enforceAuthChangeEmailRateLimit(req, userId)
+  }
+  return null
+}
+
 export const POST = (req: NextRequest) =>
   withCorsSafe(req, async (r) => {
-    // Rate-limited auth POSTs (Phase 16, Wave 1: SEC-008 / SEC-203 /
-    // EML-003), before Better Auth sees the request. Every endpoint
-    // that creates accounts or sends mail is gated per-IP + per-email:
-    // sign-in, sign-up, password reset (forget / request / reset —
-    // reset-password carries no email, so it gets the per-IP bucket
-    // only), verification mail, and OAuth initiation. GETs (OAuth
-    // callbacks, session reads) and verify-email are not limited.
     const path = r.nextUrl.pathname
-    if (path.endsWith("/sign-in/email")) {
-      const limited = await enforceAuthSignInRateLimit(r)
-      if (limited) return limited
-    } else if (path.endsWith("/sign-up/email")) {
-      const limited = await enforceAuthSignUpRateLimit(r)
-      if (limited) return limited
-    } else if (
-      path.endsWith("/forget-password") ||
-      path.endsWith("/request-password-reset") ||
-      path.endsWith("/reset-password")
-    ) {
-      const limited = await enforceAuthEmailRateLimit(r, "reset")
-      if (limited) return limited
-    } else if (path.endsWith("/send-verification-email")) {
-      const limited = await enforceAuthEmailRateLimit(r, "verify")
-      if (limited) return limited
-    } else if (
-      path.endsWith("/sign-in/social") ||
-      path.endsWith("/sign-up/social")
-    ) {
-      const limited = await enforceAuthEmailRateLimit(r, "social")
-      if (limited) return limited
-    }
+    const limited = await enforceAuthRateLimit(r, path)
+    if (limited) return limited
     // Step-up gate for the sensitive actions (SEC-007). Without a
     // session Better Auth itself 401s, so the proof check — which
     // needs a user id — is skipped then; the action still cannot run
     // unauthenticated.
     let proofId: string | null = null
+    let userId: string | null = null
     const sensitiveAction = sensitiveActionForPath(path)
     if (sensitiveAction) {
       const session = await auth()
       if (session?.user?.id) {
+        userId = session.user.id
         const proof = await findStepUpVerification(
           session.user.id,
           sensitiveAction
@@ -241,10 +272,23 @@ export const POST = (req: NextRequest) =>
         proofId = proof.id
       }
     }
-    const response = await handlers.POST(r)
+    const changeLimited = await enforceAuthChangeRateLimit(r, path, userId)
+    if (changeLimited) return changeLimited
+    // SEC-306 (Option B): force server-side session revocation on a
+    // password change — the raw API path must not depend on the
+    // client sending `revokeOtherSessions: true`.
+    const request = path.endsWith("/change-password")
+      ? await forceRevokeOtherSessions(r)
+      : r
+    const response = await handlers.POST(request)
     // Single-use: spend the proof only when the action succeeded.
     if (proofId && response.ok) {
       await consumeStepUpVerification(proofId)
+    }
+    // SEC-306: audit the credential change + revocation (services
+    // only — the route never calls logAudit directly).
+    if (response.ok && path.endsWith("/change-password") && userId) {
+      await auditPasswordChange(userId)
     }
     return stripSessionToken(response, path)
   })

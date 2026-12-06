@@ -909,6 +909,24 @@ describe("testUserAiKey", () => {
     })
   })
 
+  it("shows 'Incorrect API key.' for a Google 400 invalid-key rejection (AIM-031)", async () => {
+    await saveUserAiKey("user-1", {
+      provider: "google",
+      apiKey: BYOK_KEY,
+      termsAcknowledged: true,
+    })
+    mockGenerateText.mockRejectedValueOnce(
+      Object.assign(
+        new Error("API key not valid. Please pass a valid API key."),
+        { statusCode: 400 }
+      )
+    )
+    const result = await testUserAiKey("user-1", "google")
+    expect(result.ok).toBe(false)
+    expect(result.error).toBe("Incorrect API key.")
+    expect(storedKeyRow().lastTestStatus).toBe("FAILED")
+  })
+
   // AIM-005/AIM-020 follow-through (Wave 2 coordinator): a key test
   // resolves a model for a live probe, so a DISABLED billing mode
   // refuses it — no probe call, no usage row.

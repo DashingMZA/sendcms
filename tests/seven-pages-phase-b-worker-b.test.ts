@@ -1562,11 +1562,13 @@ describe("Payments — i18n", () => {
   })
 
   it("registers the domain for server + client translation loading", () => {
-    // packages/i18n/src/load.ts is coordinator-owned — see the file
-    // header. This assertion fails until the coordinator adds
-    // "payments" to ADMIN_DOMAINS.
+    // I18N-312 (Q6: derive): the shell list is derived from ADMIN_DOMAINS,
+    // so "payments" no longer appears as a literal in apps/admin/lib/i18n.ts.
+    // Membership in ADMIN_DOMAINS + the derivation below IS the registration.
     expect(read("packages/i18n/src/load.ts")).toContain('"payments"')
-    expect(read("apps/admin/lib/i18n.ts")).toContain('"payments"')
+    expect(read("apps/admin/lib/i18n.ts")).toContain(
+      '...ADMIN_DOMAINS.filter((domain) => domain !== "landing")'
+    )
   })
 
   it("uses the locale-aware format helpers — formatCurrency already has callers", () => {
