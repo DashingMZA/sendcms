@@ -161,9 +161,11 @@ for f in list((ROOT).glob("*.yml")) + list((ROOT).glob("*.yaml")) + list((ROOT /
 print(f"listed in .env.example: {len(listed)}")
 print(f"referenced in code:     {len(referenced)}")
 # Exclusions (documented, not gaps): Next.js/Node built-ins, the
-# NEXT_PUBLIC_ prefix use (not a variable), and i18n script-only
-# tooling flags (never read by app runtime).
-BUILTINS = {"NEXT_RUNTIME", "NODE_ENV", "NEXT_PUBLIC_"}
+# NEXT_PUBLIC_ prefix use (not a variable), platform-set vars
+# (Vercel sets VERCEL=1 automatically; SEC-313 reads it to detect
+# the Vercel runtime — it is not an app var to configure), and i18n
+# script-only tooling flags (never read by app runtime).
+BUILTINS = {"NEXT_RUNTIME", "NODE_ENV", "NEXT_PUBLIC_", "VERCEL"}
 SCRIPT_ONLY = {"SENDCMS_I18N_DUMP_USED", "SENDCMS_I18N_LOCALES_DIR", "SENDCMS_I18N_REPO_ROOT"}
 ref = referenced - BUILTINS - SCRIPT_ONLY
 print(f"referenced (app vars, after exclusions): {len(ref)}")

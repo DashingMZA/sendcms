@@ -5,7 +5,7 @@
 // statement's semantics (insert on first use, else advance the
 // counters, rolling a window over when its start has moved). No test
 // hits the real DB.
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RateLimitScope } from "@sendcms/database"
 import {
   checkAdminApiRateLimit,
@@ -722,6 +722,95 @@ describe("resolveClientIp trusted proxy (SEC-204)", () => {
       "172.64.0.1"
     )
     expect(noRay).toBe("172.64.0.1")
+  })
+})
+
+describe("resolveClientIp Vercel edge (SEC-313)", () => {
+  const headers = (entries: Record<string, string>) => new Headers(entries)
+
+  beforeEach(() => {
+    delete process.env.TRUSTED_PROXY_IPS
+    delete process.env.VERCEL
+  })
+
+  afterEach(() => {
+    delete process.env.TRUSTED_PROXY_IPS
+    delete process.env.VERCEL
+  })
+
+  it("trusts x-vercel-forwarded-for on Vercel with no peer IP", () => {
+    process.env.VERCEL = "1"
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "203.0.113.7" }),
+      null
+    )
+    expect(ip).toBe("203.0.113.7")
+  })
+
+  it("ignores a spoofed x-vercel-forwarded-for off Vercel", () => {
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "203.0.113.7" }),
+      null
+    )
+    expect(ip).toBeNull()
+  })
+
+  it("ignores x-vercel-forwarded-for off Vercel even with a peer IP", () => {
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "203.0.113.7" }),
+      "192.0.2.44"
+    )
+    expect(ip).toBe("192.0.2.44")
+  })
+
+  it("trusts x-vercel-forwarded-for with the vercel token, VERCEL unset", () => {
+    process.env.TRUSTED_PROXY_IPS = "vercel"
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "203.0.113.7" }),
+      null
+    )
+    expect(ip).toBe("203.0.113.7")
+  })
+
+  it("prefers cf-connecting-ip over x-vercel-forwarded-for", () => {
+    process.env.VERCEL = "1"
+    process.env.TRUSTED_PROXY_IPS = "cloudflare"
+    const ip = resolveClientIp(
+      headers({
+        "cf-ray": "abc123",
+        "cf-connecting-ip": "203.0.113.7",
+        "x-vercel-forwarded-for": "198.51.100.9",
+      }),
+      null
+    )
+    expect(ip).toBe("203.0.113.7")
+  })
+
+  it("takes the first entry of a multi-value x-vercel-forwarded-for", () => {
+    process.env.VERCEL = "1"
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "203.0.113.7, 198.51.100.1" }),
+      null
+    )
+    expect(ip).toBe("203.0.113.7")
+  })
+
+  it("falls through to the peer when x-vercel-forwarded-for is empty", () => {
+    process.env.VERCEL = "1"
+    const ip = resolveClientIp(
+      headers({ "x-vercel-forwarded-for": "   " }),
+      null
+    )
+    expect(ip).toBeNull()
+  })
+
+  it("does not trust a spoofed XFF on Vercel without x-vercel-forwarded-for", () => {
+    process.env.VERCEL = "1"
+    const ip = resolveClientIp(
+      headers({ "x-forwarded-for": "203.0.113.7" }),
+      null
+    )
+    expect(ip).toBeNull()
   })
 })
 

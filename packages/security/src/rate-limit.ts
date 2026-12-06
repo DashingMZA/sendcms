@@ -775,6 +775,21 @@ export function resolveClientIp(
     const connecting = headers.get("cf-connecting-ip")
     if (connecting) return connecting.split(",")[0].trim() || null
   }
+  // Vercel edge (SEC-313): Next.js 16 populates no peer IP
+  // (`NextRequest.ip` does not exist), so on Vercel the only
+  // trustworthy client IP is the edge-set `x-vercel-forwarded-for`
+  // header. Vercel overwrites it on every request, so a client
+  // cannot spoof it — but only trust it when this process actually
+  // runs on Vercel (`VERCEL=1`, set by the platform) or the admin
+  // declared the `vercel` token in TRUSTED_PROXY_IPS (a
+  // Vercel-fronted non-Vercel deployment). Cloudflare stays first:
+  // when Cloudflare fronts Vercel, `x-vercel-forwarded-for` holds
+  // Cloudflare's edge IP, not the client. Never trust raw
+  // `x-forwarded-for` / `x-real-ip` — both are client-supplied.
+  if (process.env.VERCEL === "1" || trusted.includes("vercel")) {
+    const forwarded = headers.get("x-vercel-forwarded-for")
+    if (forwarded) return forwarded.split(",")[0].trim() || null
+  }
   const peer = peerIp?.trim() || null
   if (peer && trusted.some((entry) => ipMatchesCidr(peer, entry))) {
     const forwarded = headers.get("x-forwarded-for")

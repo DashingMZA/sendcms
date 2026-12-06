@@ -29,11 +29,13 @@ import type { AuthEmailRateLimitKind } from "@sendcms/security"
 // password-reset / verification-mail / OAuth initiation, and the
 // test-email / send-reply routes gate per-user + per-resource.
 
-// Client IP (SEC-204): `X-Forwarded-For` is trusted ONLY from a
-// configured trusted proxy (TRUSTED_PROXY_IPS — see
-// @sendcms/security `resolveClientIp`); otherwise the direct peer IP
-// (NextRequest.ip) is the client, and a request with neither buckets
-// as "unknown". Never trust a later XFF entry.
+// Client IP (SEC-204, SEC-313): `X-Forwarded-For` is trusted ONLY
+// from a configured trusted proxy (TRUSTED_PROXY_IPS — see
+// @sendcms/security `resolveClientIp`); on Vercel the edge-set
+// `x-vercel-forwarded-for` header is trusted instead, because
+// Next.js 16 populates no peer IP (`NextRequest.ip` does not exist).
+// Otherwise the direct peer IP is the client, and a request with
+// neither buckets as "unknown". Never trust a later XFF entry.
 export function getClientIp(req: NextRequest): string | null {
   const peerIp = (req as NextRequest & { ip?: string }).ip ?? null
   return resolveClientIp(req.headers, peerIp)
