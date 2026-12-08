@@ -325,6 +325,7 @@ export function SubscriptionsTable({ initialData, filters, actorRole }: Props) {
         <CancelDialog
           subscriptionId={cancelId}
           onClose={() => setCancelId(null)}
+          canForceCancel={adminCan(actorRole, "MANAGE_FORCE_CANCEL")}
         />
       )}
     </div>

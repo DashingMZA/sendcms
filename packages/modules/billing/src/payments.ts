@@ -146,9 +146,13 @@ export type PaymentRow = {
   amountMinor: number | null
   currency: string | null
   // Payments display fix: the discount on this payment and what the
-  // user actually paid, next to the undiscounted price. All three
-  // are null when no discount applies (or the amount is unknown) —
-  // the UI then renders amountMinor exactly as before.
+  // user actually paid, next to the undiscounted price.
+  // discountAmountMinor is null when no discount applies (or the
+  // amount is unknown); paidAmountMinor / fullAmountMinor are
+  // populated whenever the amount is known, even with zero discount —
+  // withDiscount returns them in that case. The UI gates the
+  // struck-through display on discountAmountMinor > 0, so with no
+  // discount it renders amountMinor exactly as before.
   discountAmountMinor: number | null
   paidAmountMinor: number | null
   fullAmountMinor: number | null
@@ -170,6 +174,11 @@ export type PaymentsPage = {
   page: number
   perPage: number
   totalPages: number
+  // F2 follow-up: only the Refunded tab sets this. True when the
+  // tab's capped candidate fetch returned exactly
+  // REFUNDED_TAB_CANDIDATE_CAP rows, i.e. older refunded payments
+  // may exist beyond the cap. `total` stays post-cap (unchanged).
+  truncated?: boolean
 }
 
 export type PaymentStatsBucket = {
@@ -186,6 +195,12 @@ export type PaymentStats = {
   paid30d: PaymentStatsBucket
   failed30d: PaymentStatsBucket
   refunded30d: PaymentStatsBucket
+  // Decisions follow-up (Q1): the list value of the same paid-row
+  // set — the undiscounted plan prices, next to the cash actually
+  // received in paid30d. Rows whose full amount is unknown count as
+  // unknown in this bucket (standalone purchases carry no full price
+  // in the stats join).
+  listValue30d: PaymentStatsBucket
 }
 
 export type PaymentDetail = {
@@ -423,8 +438,10 @@ type AmountMatch = {
   // Payments display fix: what the user actually paid, next to the
   // undiscounted price. amountMinor keeps its existing meaning (full
   // plan price for subscriptions, discounted amount for purchases /
-  // attempts) so stats and existing callers are unchanged. All three
-  // are null when the amount is unknown or no discount applies.
+  // attempts) so stats and existing callers are unchanged.
+  // discountAmountMinor is null when no discount applies; the paid /
+  // full pair is populated whenever the amount is known, even with
+  // zero discount — withDiscount returns them in that case.
   discountAmountMinor: number | null
   paidAmountMinor: number | null
   fullAmountMinor: number | null
@@ -1134,6 +1151,10 @@ async function listRefundedPayments(
     page: filters.page,
     perPage: filters.perPage,
     totalPages: Math.max(1, Math.ceil(total / filters.perPage)),
+    // F2 follow-up: the candidate fetch above is capped, so exactly
+    // REFUNDED_TAB_CANDIDATE_CAP rows means older refunded payments
+    // may exist beyond it. `total` stays post-cap (unchanged).
+    truncated: candidateEvents.length === REFUNDED_TAB_CANDIDATE_CAP,
   }
 }
 
@@ -1143,10 +1164,22 @@ function dayKey(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
 
-function toBucket(rows: PaymentRow[]): PaymentStatsBucket {
+// The field a bucket sums: amountMinor (gross, the default) or the
+// cash/list pair from the discount triple. The known-filter switches
+// to the same field, so the row set — and therefore count,
+// unknownCount, and the majority-currency rule — is unchanged when
+// the field changes: paidAmountMinor / fullAmountMinor are null
+// exactly when amountMinor is null (withDiscount passes them through
+// whenever the amount is known).
+type BucketField = "amountMinor" | "paidAmountMinor" | "fullAmountMinor"
+
+function toBucket(
+  rows: PaymentRow[],
+  field: BucketField = "amountMinor"
+): PaymentStatsBucket {
   const known = rows.filter(
-    (row): row is PaymentRow & { amountMinor: number; currency: string } =>
-      row.amountMinor !== null && row.currency !== null
+    (row): row is PaymentRow & { currency: string } =>
+      row[field] !== null && row.currency !== null
   )
   const byCurrency = new Map<string, number>()
   for (const row of known) {
@@ -1163,7 +1196,7 @@ function toBucket(rows: PaymentRow[]): PaymentStatsBucket {
       ? 0
       : known
           .filter((row) => row.currency === currency)
-          .reduce((sum, row) => sum + row.amountMinor, 0)
+          .reduce((sum, row) => sum + (row[field] ?? 0), 0)
   return {
     count: rows.length,
     amountMinor,
@@ -1208,14 +1241,26 @@ export async function getPaymentStats(
     // linkage as the Refunded tab).
     findRefundedLinks(),
   ])
+  // Decisions follow-up (Payments stats): the list loads plan-version
+  // prices for standalone purchases so their rows carry the full
+  // price — the stats join must do the same, or every standalone
+  // purchase counts as unknown in listValue30d.
+  const uncoveredPurchases = purchases.filter((p) => !covered.has(p.id))
+  const planVersionPrices = await loadPlanVersionPrices(
+    uncoveredPurchases.map((p) => p.planVersionId)
+  )
   const rows = [
     ...events.flatMap((event) => {
       const row = toPaymentRow(event, amounts.get(event.id), null)
       return row ? [row] : []
     }),
-    ...purchases
-      .filter((p) => !covered.has(p.id))
-      .map((purchase) => toPurchaseRow(purchase, null)),
+    ...uncoveredPurchases.map((purchase) =>
+      toPurchaseRow(
+        purchase,
+        null,
+        planVersionPrices.get(purchase.planVersionId) ?? null
+      )
+    ),
   ]
   const checkoutKeys = new Set(
     rows
@@ -1240,17 +1285,25 @@ export async function getPaymentStats(
         )
       )
   )
+  // Decisions follow-up (Payments stats): paid30d sums the cash
+  // actually received (paidAmountMinor), not the full plan price —
+  // a discounted subscription contributes full − discount. The
+  // listValue30d bucket sums the undiscounted price over the SAME
+  // paid-row set. failed30d / refunded30d keep summing amountMinor
+  // (gross) — known inconsistency, flagged not hidden: for a
+  // discounted refunded subscription, paid30d counts cash (80) while
+  // refunded30d counts gross (100).
+  const paidRows = deduped.filter(
+    (row) =>
+      !isRefundedRow(row, links) &&
+      (row.kind === "CHECKOUT_COMPLETED" ||
+        row.kind === "PAYMENT_SUCCEEDED" ||
+        row.kind === "UNMAPPED_PAYMENT" ||
+        (row.kind === "ONE_TIME_PURCHASE" && row.status === "SUCCEEDED"))
+  )
   return {
-    paid30d: toBucket(
-      deduped.filter(
-        (row) =>
-          !isRefundedRow(row, links) &&
-          (row.kind === "CHECKOUT_COMPLETED" ||
-            row.kind === "PAYMENT_SUCCEEDED" ||
-            row.kind === "UNMAPPED_PAYMENT" ||
-            (row.kind === "ONE_TIME_PURCHASE" && row.status === "SUCCEEDED"))
-      )
-    ),
+    paid30d: toBucket(paidRows, "paidAmountMinor"),
+    listValue30d: toBucket(paidRows, "fullAmountMinor"),
     failed30d: toBucket(deduped.filter((row) => row.kind === "PAYMENT_FAILED")),
     refunded30d: toBucket(deduped.filter((row) => isRefundedRow(row, links))),
   }

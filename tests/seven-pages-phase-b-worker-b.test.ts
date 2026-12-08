@@ -177,6 +177,14 @@ type StoredSubEvent = {
   createdAt: Date
 }
 
+type StoredRedemption = {
+  id: string
+  subscriptionId: string | null
+  discountAmount: number
+  currency: string
+  createdAt: Date
+}
+
 const { store, mockDb } = vi.hoisted(() => {
   const store = {
     events: new Map<string, StoredEvent>(),
@@ -184,6 +192,7 @@ const { store, mockDb } = vi.hoisted(() => {
     attempts: new Map<string, StoredAttempt>(),
     subscriptions: new Map<string, StoredSubscription>(),
     subEvents: new Map<string, StoredSubEvent>(),
+    redemptions: new Map<string, StoredRedemption>(),
     planVersions: new Map<
       string,
       {
@@ -419,9 +428,26 @@ const { store, mockDb } = vi.hoisted(() => {
     },
     couponRedemption: {
       // Payments display fix: the service reads the latest redemption
-      // per subscription for the discount triple. This file seeds no
-      // redemptions, so the faithful answer is always empty.
-      findMany: vi.fn(async () => []),
+      // per subscription for the discount triple. Seeded via
+      // seedRedemption (decisions follow-up, Stream C); empty by
+      // default, so the pre-existing tests see no discount.
+      findMany: vi.fn(
+        async ({
+          where,
+          orderBy,
+        }: {
+          where?: { subscriptionId?: { in: string[] } }
+          orderBy?: { createdAt?: "asc" | "desc" }
+        }) => {
+          const ids = where?.subscriptionId?.in ?? []
+          return sortByCreatedAt(
+            [...store.redemptions.values()].filter((r) =>
+              ids.includes(r.subscriptionId ?? "")
+            ),
+            orderBy
+          )
+        }
+      ),
     },
     planVersion: {
       // Payments display fix: the service reads plan-version prices
@@ -644,6 +670,20 @@ function seedSubEvent(overrides: Partial<StoredSubEvent> = {}) {
   return row
 }
 
+function seedRedemption(overrides: Partial<StoredRedemption> = {}) {
+  const id = overrides.id ?? `cr-${store.seq++}`
+  const row: StoredRedemption = {
+    id,
+    subscriptionId: "sub-1",
+    discountAmount: 20,
+    currency: "USD",
+    createdAt: at("2026-11-26T09:00:00Z"),
+    ...overrides,
+  }
+  store.redemptions.set(id, row)
+  return row
+}
+
 const pageFilters = { page: 1, perPage: 20, tab: "all" as const }
 
 beforeEach(() => {
@@ -653,6 +693,7 @@ beforeEach(() => {
   store.attempts.clear()
   store.subscriptions.clear()
   store.subEvents.clear()
+  store.redemptions.clear()
   store.planVersions.clear()
   store.users.clear()
   store.seq = 1
@@ -1105,6 +1146,68 @@ describe("getPaymentStats — 30-day stat row", () => {
     // `count` but never added to a USD sum.
     expect(stats.paid30d.amountMinor).toBe(3000)
     expect(stats.paid30d.unknownCount).toBe(1)
+  })
+
+  it("a discounted subscription contributes cash paid to paid30d and the full price to listValue30d", async () => {
+    // Full plan price 100, coupon discount 20: the customer actually
+    // paid 80. paid30d must count the 80 (cash received); the new
+    // listValue30d bucket counts the 100 (list value) over the same
+    // paid-row set. On the old tree paid30d summed amountMinor (100).
+    seedSubscription({
+      id: "sub-1",
+      planVersion: { priceAmount: 100, priceCurrency: "USD" },
+    })
+    seedRedemption({ subscriptionId: "sub-1", discountAmount: 20 })
+    seedSubEvent({ subscriptionId: "sub-1", providerEventId: "evt-1" })
+    seedEvent({
+      id: "ev-1",
+      kind: "PAYMENT_SUCCEEDED",
+      providerEventId: "evt-1",
+      createdAt: at("2026-11-26T10:00:00Z"),
+    })
+    const stats = await getPaymentStats(ownerActor(), NOW)
+    expect(stats.paid30d).toEqual({
+      count: 1,
+      amountMinor: 80,
+      currency: "USD",
+      unknownCount: 0,
+    })
+    expect(stats.listValue30d).toEqual({
+      count: 1,
+      amountMinor: 100,
+      currency: "USD",
+      unknownCount: 0,
+    })
+    // failed/refunded keep summing the gross amount (scope: paid30d
+    // only — a discounted refunded row still counts gross there).
+    expect(stats.failed30d.count).toBe(0)
+    expect(stats.refunded30d.count).toBe(0)
+  })
+
+  it("a standalone purchase contributes its plan-version price to listValue30d", async () => {
+    // The purchase stores the discounted amount (1900); its plan
+    // version costs 2500 (pv-1, seeded in beforeEach). paid30d counts
+    // the 1900 cash; listValue30d counts the 2500 list price. Before
+    // the stats join loaded plan-version prices, the purchase row had
+    // fullAmountMinor null and counted as unknown in listValue30d.
+    seedPurchase({
+      id: "otp-1",
+      priceAmount: 1900,
+      createdAt: at("2026-11-26T10:00:00Z"),
+    })
+    const stats = await getPaymentStats(ownerActor(), NOW)
+    expect(stats.paid30d).toEqual({
+      count: 1,
+      amountMinor: 1900,
+      currency: "USD",
+      unknownCount: 0,
+    })
+    expect(stats.listValue30d).toEqual({
+      count: 1,
+      amountMinor: 2500,
+      currency: "USD",
+      unknownCount: 0,
+    })
   })
 })
 

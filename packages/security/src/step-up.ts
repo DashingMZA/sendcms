@@ -18,7 +18,9 @@ const logger = createLogger("step-up")
 // Step-up re-authentication (Admin Control Plane, Phase 9): a
 // password re-entry that must precede the high-impact admin actions
 // (deletion approve/complete, user disable, API key revoke, role
-// change, MCP kill-switch toggle) and the sensitive customer actions
+// change, MCP kill-switch toggle, feature-flag deletion,
+// subscription force-cancel, marking a force-cancel checked) and the
+// sensitive customer actions
 // (change-password, change-email, 2FA changes).
 //
 // Scope confirmation (owner decision, 2026-11-24 — see SEC-104):
@@ -27,6 +29,15 @@ const logger = createLogger("step-up")
 // changes are intentionally OUT of scope and execute on the session
 // alone. The canonical scope record is
 // docs/admin-control-plane/authorization.md.
+//
+// Scope amendments (owner approval, 2026-12-06 — decisions
+// follow-up): feature-flag deletion (ADM-092 — irreversible, flag +
+// overrides in one transaction) and subscription force-cancel join
+// the in-scope list above. Marking a force-cancel checked
+// (`markForceCancelChecked`, MANAGE_JOBS + step-up) joins it too —
+// the audited attestation flips the reconciliation flag. Normal
+// subscription cancel stays OUT of
+// scope: it is reversible by assigning again and destroys no data.
 //
 // How it works: `verifyStepUp` checks the actor's password against
 // the credential Account row (the same scrypt hash Better Auth

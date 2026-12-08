@@ -270,6 +270,30 @@ export const CancelSubscriptionSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 })
 
+// Decisions follow-up (2026-12-06, owner-approved force-cancel):
+// the force path takes a REQUIRED reason and never offers
+// cancelAtPeriodEnd — a force-cancel is always immediate (a
+// scheduled force-cancel is meaningless when the provider is
+// unconfirmed). Same required-reason shape as DeleteFlagSchema.
+export const ForceCancelSubscriptionSchema = z.object({
+  reason: requiredString("Reason is required")
+    .trim()
+    .min(1, "Reason is required")
+    .max(500),
+})
+
+// Stream D — Jobs-page "needs provider check" list (plan §2.3 D7):
+// marking a force-canceled row checked is an explicit, audited admin
+// attestation that the subscription was confirmed canceled at the
+// provider — so it takes the same REQUIRED reason, recorded on the
+// audit row. It never flips the flag silently.
+export const MarkForceCancelCheckedSchema = z.object({
+  reason: requiredString("Reason is required")
+    .trim()
+    .min(1, "Reason is required")
+    .max(500),
+})
+
 // BIL-120 (Wave 6): the customer free-plan subscribe body — the plan
 // version only. The service re-reads the version and refuses anything
 // that is not a published free version; the price is never trusted
@@ -325,6 +349,12 @@ export type ExecuteMigrationInput = z.infer<typeof ExecuteMigrationSchema>
 // its input type is the pre-default one: `cancelAtPeriodEnd` is optional
 // and defaults to false in the service.
 export type CancelSubscriptionInput = z.input<typeof CancelSubscriptionSchema>
+export type ForceCancelSubscriptionInput = z.infer<
+  typeof ForceCancelSubscriptionSchema
+>
+export type MarkForceCancelCheckedInput = z.infer<
+  typeof MarkForceCancelCheckedSchema
+>
 export type SubscribeFreePlanInput = z.infer<typeof SubscribeFreePlanSchema>
 export type SetEntitlementOverrideInput = z.infer<
   typeof SetEntitlementOverrideSchema

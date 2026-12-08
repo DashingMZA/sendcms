@@ -16,11 +16,13 @@ import type {
 import type {
   AssignSubscriptionInput,
   CancelSubscriptionInput,
+  ForceCancelSubscriptionInput,
   CreatePlanInput,
   CreatePlanVersionInput,
   DuplicatePlanInput,
   EntitlementOverrideListQuery,
   ExecuteMigrationInput,
+  MarkForceCancelCheckedInput,
   MigrationPreviewInput,
   PlanListQuery,
   PublishPlanVersionInput,
@@ -44,11 +46,13 @@ export type {
 export type {
   AssignSubscriptionInput,
   CancelSubscriptionInput,
+  ForceCancelSubscriptionInput,
   CreatePlanInput,
   CreatePlanVersionInput,
   DuplicatePlanInput,
   EntitlementOverrideListQuery,
   ExecuteMigrationInput,
+  MarkForceCancelCheckedInput,
   MigrationPreviewInput,
   PlanListQuery,
   PublishPlanVersionInput,
@@ -383,6 +387,35 @@ export function useCancelSubscription(subscriptionId: string) {
     mutationFn: (body: CancelSubscriptionInput) =>
       apiFetch<SubscriptionSummary>(
         `/api/v1/admin/subscriptions/${subscriptionId}/cancel`,
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+    onSuccess,
+  })
+}
+
+// Decisions follow-up (2026-12-06, Stream D): the force-cancel
+// mutation — POSTs the mandatory reason to the separate force-cancel
+// route. The dialog offers it only after a normal-cancel 502.
+export function useForceCancelSubscription(subscriptionId: string) {
+  const { onSuccess } = usePlansMutation()
+  return useMutation({
+    mutationFn: (body: ForceCancelSubscriptionInput) =>
+      apiFetch<SubscriptionSummary>(
+        `/api/v1/admin/subscriptions/${subscriptionId}/force-cancel`,
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+    onSuccess,
+  })
+}
+
+// Stream D — Jobs-page "needs provider check" list: mark a
+// force-canceled row checked (explicit, audited admin attestation).
+export function useMarkForceCancelChecked(subscriptionId: string) {
+  const { onSuccess } = usePlansMutation()
+  return useMutation({
+    mutationFn: (body: MarkForceCancelCheckedInput) =>
+      apiFetch<SubscriptionSummary>(
+        `/api/v1/admin/subscriptions/${subscriptionId}/mark-force-cancel-checked`,
         { method: "POST", body: JSON.stringify(body) }
       ),
     onSuccess,

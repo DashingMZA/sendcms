@@ -18,7 +18,7 @@ import type {
 import { createLogger } from "@sendcms/observability"
 import { requireAdmin } from "@sendcms/permissions"
 import { getCouponByCode, recordRedemption } from "@sendcms/coupons"
-import { logAudit } from "@sendcms/security"
+import { logAudit, requireStepUp } from "@sendcms/security"
 import { ApiError } from "@sendcms/shared"
 import {
   FREE_PLAN_V1_ENTITLEMENTS,
@@ -28,11 +28,13 @@ import {
 import type {
   AssignSubscriptionInput,
   CancelSubscriptionInput,
+  ForceCancelSubscriptionInput,
   CreatePlanInput,
   CreatePlanVersionInput,
   DuplicatePlanInput,
   EntitlementOverrideListQuery,
   ExecuteMigrationInput,
+  MarkForceCancelCheckedInput,
   MigrationPreviewInput,
   PlanListQuery,
   PublishPlanVersionInput,
@@ -311,6 +313,11 @@ export type SubscriptionSummary = {
   currentPeriodStart: Date | null
   currentPeriodEnd: Date | null
   cancelAtPeriodEnd: boolean
+  // Decisions follow-up (2026-12-06): whether the provider
+  // confirmed the cancel. True for every normal cancel and for
+  // provider-less rows; false only for a force-cancel the provider
+  // did not confirm — the Jobs-page reconciliation list reads it.
+  providerCancelConfirmed: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -496,6 +503,7 @@ function toSubscriptionSummary(
     currentPeriodStart: row.currentPeriodStart,
     currentPeriodEnd: row.currentPeriodEnd,
     cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+    providerCancelConfirmed: row.providerCancelConfirmed,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -515,6 +523,7 @@ type SubscriptionWithRelations = {
   currentPeriodStart: Date | null
   currentPeriodEnd: Date | null
   cancelAtPeriodEnd: boolean
+  providerCancelConfirmed: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -3342,6 +3351,341 @@ export async function cancelSubscription(
               : {}),
           }
         : {}),
+    },
+  })
+  return toSubscriptionSummary(updated as SubscriptionWithRelations)
+}
+
+// Force-cancels a subscription (decisions follow-up, owner-approved
+// 2026-12-06). This DELIBERATELY reverses the BIL-001 / BIL-082
+// provider-first invariant above: when the provider will not confirm
+// the cancel, the local row is canceled anyway — with every guardrail
+// the owner attached to that reversal. Do not simplify or skip one:
+//
+// - Capability: MANAGE_FORCE_CANCEL (SUPER_ADMIN + owner only) here
+//   AND on the route. MANAGE_SUBSCRIPTIONS (which MANAGER holds) is
+//   never enough.
+// - Reason: required (the validator enforces it at the route; the
+//   service re-checks a trimmed-empty reason with 400).
+// - Provider attempt FIRST: cancelSubscriptionAtProvider is still
+//   called once and its outcome/error captured before anything local
+//   changes. Gumroad has no cancel API and throws 502 by design —
+//   force-cancel is the ONLY local cancel path for it, and the audit
+//   records that the provider has no cancel API.
+// - Provider confirms: behaves EXACTLY like a normal cancel (same
+//   CANCELED event with the plain reason, same audit shape,
+//   providerCancelConfirmed stays true).
+// - Provider does not confirm (refusal or throw): the row is canceled
+//   locally anyway with providerCancelConfirmed false, one CANCELED
+//   event whose reason notes the force-cancel, and a forced audit row
+//   carrying the provider's last error/response.
+// - Step-up: requireStepUp AFTER all cheap guards (capability, 404,
+//   409, reason) and the provider attempt, immediately before the
+//   local-cancel transaction — the disableUser shape. Normal cancel
+//   stays OUT of step-up scope; cancelSubscription above is untouched.
+// - Always immediate: cancelAtPeriodEnd is NOT offered on this path.
+// - The write is a conditional updateMany (exactly-one-row guard,
+//   DB-025) inside the same transaction as the event.
+export async function forceCancelSubscription(
+  actor: AdminSession,
+  subscriptionId: string,
+  input: ForceCancelSubscriptionInput,
+  opts: { cancelAtProvider?: ProviderCancelFn } = {}
+): Promise<SubscriptionSummary> {
+  requireAdmin(actor, "MANAGE_FORCE_CANCEL")
+  const row = await db.subscription.findUnique({
+    where: { id: subscriptionId },
+    include: subscriptionInclude,
+  })
+  if (!row) throw new ApiError("Subscription not found", 404)
+  if (row.status === "CANCELED" || row.status === "EXPIRED") {
+    throw new ApiError("This subscription is already canceled.", 409)
+  }
+  if (!input.reason.trim()) {
+    throw new ApiError("Reason is required", 400)
+  }
+  // Provider attempt FIRST — capture the outcome (including the
+  // error) before touching anything local.
+  let providerOutcome: ProviderCancelOutcome | null = null
+  let providerLastError: string | null = null
+  if (row.provider && row.providerSubscriptionId) {
+    if (!opts.cancelAtProvider) {
+      providerLastError =
+        "Provider cancellation is not available in this context — the provider could not be asked to cancel."
+    } else {
+      try {
+        providerOutcome = await opts.cancelAtProvider(row.provider, {
+          providerSubscriptionId: row.providerSubscriptionId,
+          cancelAtPeriodEnd: false,
+          reason: input.reason,
+        })
+        if (!providerOutcome.canceledAtProvider) {
+          providerLastError =
+            "The provider did not confirm the cancellation." +
+            (providerOutcome.note ? ` ${providerOutcome.note}` : "")
+        }
+      } catch (err) {
+        providerLastError =
+          err instanceof ApiError
+            ? err.message
+            : "The provider cancel call failed."
+      }
+    }
+  }
+  const providerConfirmed =
+    !row.provider ||
+    !row.providerSubscriptionId ||
+    providerOutcome?.canceledAtProvider === true
+  // Step-up, last before the write (disableUser shape).
+  await requireStepUp(actor)
+  const updated = await db.$transaction(async (tx) => {
+    const canceled = await tx.subscription.updateMany({
+      where: {
+        id: subscriptionId,
+        status: { notIn: ["CANCELED", "EXPIRED"] },
+      },
+      data: {
+        status: "CANCELED",
+        cancelAtPeriodEnd: false,
+        providerCancelConfirmed: providerConfirmed,
+      },
+    })
+    if (canceled.count === 1) {
+      await tx.subscriptionEvent.create({
+        data: {
+          subscriptionId,
+          type: "CANCELED",
+          fromPlanVersionId: row.planVersionId,
+          toPlanVersionId: null,
+          adminId: actor.user.id,
+          reason: providerConfirmed
+            ? input.reason
+            : `Force-canceled: ${input.reason} (provider did not confirm — charges may continue at the provider)`,
+        },
+      })
+    }
+    return tx.subscription.findUniqueOrThrow({
+      where: { id: subscriptionId },
+      include: subscriptionInclude,
+    })
+  })
+  if (providerConfirmed) {
+    // Same audit shape as a normal cancel (see cancelSubscription).
+    await logAudit({
+      userId: actor.user.id,
+      action: AuditAction.CANCEL,
+      resourceType: AuditResource.SUBSCRIPTION,
+      resourceId: subscriptionId,
+      reason: input.reason,
+      detail: {
+        event: "subscription-canceled",
+        cancelAtPeriodEnd: false,
+        reason: input.reason,
+        ...(providerOutcome
+          ? {
+              provider: row.provider,
+              providerSubscriptionId: row.providerSubscriptionId,
+              providerCanceled: true,
+              providerImmediate: providerOutcome.immediate,
+              ...(providerOutcome.note
+                ? { providerNote: providerOutcome.note }
+                : {}),
+            }
+          : {}),
+      },
+    })
+  } else {
+    await logAudit({
+      userId: actor.user.id,
+      action: AuditAction.CANCEL,
+      resourceType: AuditResource.SUBSCRIPTION,
+      resourceId: subscriptionId,
+      reason: input.reason,
+      detail: {
+        event: "subscription-force-canceled",
+        forced: true,
+        providerCancelConfirmed: false,
+        provider: row.provider,
+        providerSubscriptionId: row.providerSubscriptionId,
+        ...(row.provider === "GUMROAD" ? { providerHasCancelApi: false } : {}),
+        ...(providerLastError ? { providerLastError } : {}),
+        ...(providerOutcome?.note
+          ? { providerLastResponse: providerOutcome.note }
+          : {}),
+        reason: input.reason,
+      },
+    })
+  }
+  return toSubscriptionSummary(updated as SubscriptionWithRelations)
+}
+
+// ─── Force-cancel reconciliation list (Stream D, plan §2.3 D7) ────────
+
+// One row of the Jobs-page "needs provider check" list: a subscription
+// canceled locally while the provider did not confirm, so charges may
+// still be running at the provider. The admin cancels it at the
+// provider manually (link below — no provider API calls in v1) and the
+// row clears when the provider confirms (future reconciliation job) or
+// the admin marks it checked (markForceCancelChecked). Forced-at is the
+// subscription's updatedAt; the reason + provider last error come from
+// the force-cancel audit row's top-level reason + detail.
+export type UnconfirmedForceCancelRow = {
+  id: string
+  user: { id: string; name: string | null; email: string }
+  provider: BillingProvider | null
+  providerSubscriptionId: string | null
+  reason: string | null
+  forcedAt: Date
+  providerLastError: string | null
+  providerDashboardUrl: string | null
+}
+
+// Provider dashboard link (v1, links only — no provider API calls).
+// Only Stripe has a stable per-subscription deep link; the other
+// providers have no stable per-subscription URL (PayPal's merchant
+// subscriptions live behind Tools > Recurring Payments), so they link
+// to the dashboard home and the admin searches by the shown
+// providerSubscriptionId.
+export function providerDashboardUrlFor(
+  provider: BillingProvider | null,
+  providerSubscriptionId: string | null
+): string | null {
+  if (!provider || !providerSubscriptionId) return null
+  switch (provider) {
+    case "STRIPE":
+      return `https://dashboard.stripe.com/subscriptions/${providerSubscriptionId}`
+    case "PAYPAL":
+      return "https://www.paypal.com/"
+    case "POLAR":
+      return "https://polar.sh/dashboard"
+    case "FREEMIUS":
+      return "https://dashboard.freemius.com/"
+    case "GUMROAD":
+      return "https://app.gumroad.com/"
+  }
+}
+
+export async function listUnconfirmedForceCancels(
+  actor: AdminSession
+): Promise<UnconfirmedForceCancelRow[]> {
+  requireAdmin(actor, "VIEW_JOBS")
+  const rows = await db.subscription.findMany({
+    where: { status: "CANCELED", providerCancelConfirmed: false },
+    include: {
+      user: { select: { id: true, name: true, email: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+  })
+  if (rows.length === 0) return []
+  // One batched audit read: the latest force-cancel event per row.
+  // (The detail filter stays in code, not in a Json-path query — a
+  // row whose force-cancel audit is missing still lists, with null
+  // reason + error, rather than vanishing from reconciliation.)
+  const audits = await db.auditLog.findMany({
+    where: {
+      resourceId: { in: rows.map((row) => row.id) },
+      action: AuditAction.CANCEL,
+      resourceType: AuditResource.SUBSCRIPTION,
+    },
+    orderBy: { createdAt: "desc" },
+  })
+  const forcedById = new Map<
+    string,
+    { reason: string | null; error: string | null }
+  >()
+  for (const audit of audits) {
+    if (forcedById.has(audit.resourceId)) continue
+    const detail = audit.detail as {
+      event?: unknown
+      providerLastError?: unknown
+    } | null
+    if (detail?.event !== "subscription-force-canceled") continue
+    forcedById.set(audit.resourceId, {
+      reason: audit.reason ?? null,
+      error:
+        typeof detail.providerLastError === "string"
+          ? detail.providerLastError
+          : null,
+    })
+  }
+  return rows.map((row) => {
+    const forced = forcedById.get(row.id)
+    return {
+      id: row.id,
+      user: row.user,
+      provider: row.provider,
+      providerSubscriptionId: row.providerSubscriptionId,
+      reason: forced?.reason ?? null,
+      forcedAt: row.updatedAt,
+      providerLastError: forced?.error ?? null,
+      providerDashboardUrl: providerDashboardUrlFor(
+        row.provider,
+        row.providerSubscriptionId
+      ),
+    }
+  })
+}
+
+// Mark an unconfirmed force-cancel checked (Stream D, plan §2.3 D7):
+// the admin attests they confirmed at the provider dashboard that the
+// subscription is canceled there. The flag flips ONLY here (explicit,
+// audited, reasoned) or on a confirmed provider state (the deferred
+// reconciliation job) — never silently. MANAGE_JOBS (Jobs-page
+// mutations, SUPER_ADMIN + owner) + step-up last before the write, the
+// requeueEmailJobForAdmin shape. The step-up scope record lives with
+// Stream A (step-up.ts header + authorization.md); this action's use
+// of step-up must be added there at consolidation.
+export async function markForceCancelChecked(
+  actor: AdminSession,
+  subscriptionId: string,
+  input: MarkForceCancelCheckedInput
+): Promise<SubscriptionSummary> {
+  requireAdmin(actor, "MANAGE_JOBS")
+  const row = await db.subscription.findUnique({
+    where: { id: subscriptionId },
+    include: subscriptionInclude,
+  })
+  if (!row) throw new ApiError("Subscription not found", 404)
+  if (row.status !== "CANCELED" || row.providerCancelConfirmed) {
+    throw new ApiError(
+      "Only a force-canceled subscription waiting for a provider check can be marked checked.",
+      409
+    )
+  }
+  if (!input.reason.trim()) {
+    throw new ApiError("Reason is required", 400)
+  }
+  // Step-up, last before the write (disableUser / requeue shape).
+  await requireStepUp(actor)
+  const updated = await db.$transaction(async (tx) => {
+    const checked = await tx.subscription.updateMany({
+      where: {
+        id: subscriptionId,
+        status: "CANCELED",
+        providerCancelConfirmed: false,
+      },
+      data: { providerCancelConfirmed: true },
+    })
+    if (checked.count !== 1) {
+      throw new ApiError("This subscription was already marked checked.", 409)
+    }
+    return tx.subscription.findUniqueOrThrow({
+      where: { id: subscriptionId },
+      include: subscriptionInclude,
+    })
+  })
+  await logAudit({
+    userId: actor.user.id,
+    action: AuditAction.UPDATE,
+    resourceType: AuditResource.SUBSCRIPTION,
+    resourceId: subscriptionId,
+    reason: input.reason,
+    detail: {
+      event: "subscription-force-cancel-checked",
+      forced: true,
+      provider: row.provider,
+      providerSubscriptionId: row.providerSubscriptionId,
+      reason: input.reason,
     },
   })
   return toSubscriptionSummary(updated as SubscriptionWithRelations)

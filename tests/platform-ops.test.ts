@@ -585,10 +585,15 @@ const { store, mockDb, mockLoadDomain, mockLoadAppDomain } = vi.hoisted(() => {
     // mock carries the id, the consuming updateMany, and the prune
     // deleteMany.
     stepUpVerification: {
-      findFirst: vi.fn(async () => ({
-        id: "step-up-1",
-        expiresAt: new Date("2099-01-01T00:00:00.000Z"),
-      })),
+      // Real Prisma findFirst returns T | null; the mock's type said
+      // non-null, so a test opting out of the live row
+      // (mockResolvedValueOnce(null)) failed typecheck.
+      findFirst: vi.fn(
+        async (): Promise<{ id: string; expiresAt: Date } | null> => ({
+          id: "step-up-1",
+          expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+        })
+      ),
       updateMany: vi.fn(async () => ({ count: 1 })),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
@@ -1589,6 +1594,65 @@ describe("feature flags", () => {
       deleteFlag(ownerSession, "ai-spam-rescore", { reason: "Cleanup" })
     ).rejects.toMatchObject({ status: 422 })
     expect(store.flags.has("ai-spam-rescore")).toBe(true)
+  })
+
+  // ADM-092 (decisions follow-up, 2026-12-06): flag deletion is
+  // irreversible, so it needs step-up — checked last, after every
+  // cheap guard, immediately before the write (the disableUser
+  // shape). The mock step-up store always holds a live row unless a
+  // test overrides findFirst, so the 403 case below opts out of it.
+  it("refuses to delete a flag without step-up (403) and leaves it in place", async () => {
+    mockDb.stepUpVerification.findFirst.mockResolvedValueOnce(null)
+    await expect(
+      deleteFlag(ownerSession, "ai-features", { reason: "Retired" })
+    ).rejects.toMatchObject({ status: 403 })
+    expect(store.flags.has("ai-features")).toBe(true)
+    expect(store.overrides.has("flag-1:user-1")).toBe(true)
+    expect(
+      store.auditLogs.some(
+        (l) => l.resourceId === "ai-features" && l.action === "DELETE"
+      )
+    ).toBe(false)
+  })
+
+  it("consumes the step-up proof when deleting a flag", async () => {
+    const removed = await deleteFlag(ownerSession, "ai-features", {
+      reason: "Retired",
+    })
+    expect(removed).toEqual({
+      deleted: true,
+      key: "ai-features",
+      overridesRemoved: 1,
+    })
+    // The single-use proof is spent by the delete, not merely read.
+    expect(mockDb.stepUpVerification.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "step-up-1" }),
+      })
+    )
+  })
+
+  it("still 422s a system-flag delete with step-up, without consuming the proof", async () => {
+    store.flags.set("ai-spam-rescore", {
+      id: "flag-sys",
+      key: "ai-spam-rescore",
+      name: "AI spam rescore",
+      description: null,
+      isEnabled: true,
+      createdAt: daysAgo(10),
+      updatedAt: daysAgo(10),
+    })
+    await expect(
+      deleteFlag(ownerSession, "ai-spam-rescore", { reason: "Cleanup" })
+    ).rejects.toMatchObject({ status: 422 })
+    expect(store.flags.has("ai-spam-rescore")).toBe(true)
+    // The 422 fires before requireStepUp, so no proof was consumed —
+    // and the surviving proof still authorizes a real delete.
+    expect(mockDb.stepUpVerification.updateMany).not.toHaveBeenCalled()
+    const removed = await deleteFlag(ownerSession, "ai-features", {
+      reason: "Retired",
+    })
+    expect(removed.deleted).toBe(true)
   })
 
   it("404s deleting an unknown flag, and requires a reason", async () => {

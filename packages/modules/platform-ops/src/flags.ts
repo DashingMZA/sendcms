@@ -1,7 +1,7 @@
 import type { AdminSession } from "@sendcms/auth"
 import { AuditAction, AuditResource, Prisma, db } from "@sendcms/database"
 import { createLogger } from "@sendcms/observability"
-import { logAudit } from "@sendcms/security"
+import { logAudit, requireStepUp } from "@sendcms/security"
 import { ApiError } from "@sendcms/shared"
 import type {
   CreateFlagInput,
@@ -243,7 +243,10 @@ export async function setFlag(
     of overrides removed. 404 when the flag does not exist.
     ADM-092: built-in system flags (SYSTEM_FLAGS) are refused with
     a 422 — deleting one would silently disable the live job it
-    guards; disable the flag instead. */
+    guards; disable the flag instead. Flag deletion is irreversible,
+    so it also needs step-up (owner approval 2026-12-06): checked
+    last, after every cheap guard, immediately before the delete
+    transaction — the disableUser shape. */
 export async function deleteFlag(
   actor: AdminSession,
   key: string,
@@ -258,6 +261,10 @@ export async function deleteFlag(
     )
   }
   const flag = await getFlagOrThrow(key)
+  // Step-up (ADM-092, owner approval 2026-12-06): deletion is
+  // irreversible — the actor re-enters their password first. Checked
+  // last, after every cheap guard, immediately before the write.
+  await requireStepUp(actor)
   const { overridesRemoved, flagsRemoved } = await db.$transaction(
     async (tx) => {
       const overrides = await tx.featureFlagOverride.deleteMany({

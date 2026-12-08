@@ -1,7 +1,12 @@
 import type { Metadata } from "next"
 import { auth } from "@/lib/auth"
 import { redirect } from "next/navigation"
-import { RiCloseLine, RiRefundLine, RiWalletLine } from "@remixicon/react"
+import {
+  RiCloseLine,
+  RiPriceTagLine,
+  RiRefundLine,
+  RiWalletLine,
+} from "@remixicon/react"
 import { StatCard } from "@sendcms/ui"
 import { getPaymentStats, listPayments } from "@sendcms/billing"
 import { PaymentsQuerySchema } from "@sendcms/billing/validators"
@@ -93,6 +98,20 @@ export default async function AdminPaymentsPage({
             description={t("statPaid30dDescription", {
               count: stats.paid30d.count,
               unknown: stats.paid30d.unknownCount,
+            })}
+          />
+          <StatCard
+            title={t("statListValue30d")}
+            value={formatAmountMinor(
+              locale,
+              stats.listValue30d.amountMinor,
+              stats.listValue30d.currency,
+              t("amountUnknown")
+            )}
+            icon={RiPriceTagLine}
+            description={t("statListValue30dDescription", {
+              count: stats.listValue30d.count,
+              unknown: stats.listValue30d.unknownCount,
             })}
           />
           <StatCard

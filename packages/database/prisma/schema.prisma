@@ -1268,6 +1268,15 @@ model Subscription {
   provider               BillingProvider?
   providerSubscriptionId String?
 
+  // Decisions follow-up (2026-12-06, owner-approved force-cancel):
+  // whether the PROVIDER confirmed the cancel. True for every normal
+  // cancel and for provider-less rows; false only for a force-cancel
+  // the provider did not confirm (the row is CANCELED locally while
+  // the provider may keep billing). The Jobs-page reconciliation list
+  // queries status = CANCELED AND providerCancelConfirmed = false.
+  // @default(true) so every pre-existing row reads as confirmed.
+  providerCancelConfirmed Boolean @default(true)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1301,6 +1310,14 @@ model Subscription {
   @@index([providerSubscriptionId, status, createdAt])
   // Phase 16 (DB-038): @@index([userId]) dropped — a strict prefix of
   // [userId, status] above.
+  // Decisions follow-up (2026-12-06, force-cancel): the Jobs-page
+  // reconciliation list queries status = CANCELED AND
+  // providerCancelConfirmed = false — column order matches that
+  // WHERE. The partial unique index Subscription_single_active_idx
+  // (migration 20261125090814_wave8a_billing_backstops) is unaffected:
+  // force-cancelled rows are CANCELED, outside its
+  // status IN ('ACTIVE','TRIALING','PAST_DUE') predicate.
+  @@index([status, providerCancelConfirmed])
 }
 
 // ─── One-time purchases (Phase 16, Wave 8 — BIL-003, owner decision

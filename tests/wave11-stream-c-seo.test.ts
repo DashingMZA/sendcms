@@ -409,3 +409,185 @@ describe("PRF-031/032/035/036/037/039 — metadata wiring (static source)", () =
     expect(runbook).toContain("accepted risk")
   })
 })
+
+// PRF-036 follow-up (decisions follow-up, Stream C) — the JSON-LD
+// output is VALID JSON-LD, not just present. The existing PRF-036
+// test above is source-text `toContain` only; these tests evaluate
+// the `jsonLd` object each surface actually builds, serialise it
+// exactly as the component does (`JSON.stringify` into the script
+// tag), parse that script content back, and assert `@context` +
+// `@type`. This is a guard, not a fail-first fix: it PASSES on the
+// old tree — the negative control below proves it can catch a
+// regression.
+describe("PRF-036 — JSON-LD output parses and carries @context/@type", () => {
+  // Extract the `const jsonLd = { … }` object literal from a source
+  // file (brace-matched, string-aware so `${…}` interpolations and
+  // quotes do not confuse the depth count).
+  function extractJsonLdObject(source: string, label: string): string {
+    const start = source.indexOf("const jsonLd = {")
+    if (start === -1) throw new Error(`${label}: no jsonLd literal found`)
+    let i = source.indexOf("{", start)
+    const begin = i
+    let depth = 0
+    for (; i < source.length; i++) {
+      const ch = source[i]
+      if (ch === "'" || ch === '"' || ch === "`") {
+        // Skip the whole string/template literal (its ${…} braces
+        // are balanced inside it, so the depth is unaffected).
+        const quote = ch
+        i++
+        while (i < source.length) {
+          if (source[i] === "\\") {
+            i += 2
+            continue
+          }
+          if (source[i] === quote) break
+          i++
+        }
+        continue
+      }
+      if (ch === "{") depth++
+      if (ch === "}") {
+        depth--
+        if (depth === 0) return source.slice(begin, i + 1)
+      }
+    }
+    throw new Error(`${label}: unterminated jsonLd literal`)
+  }
+
+  // The values the literals read from their surroundings: the
+  // marketing config, the base URL, one doc, one changelog entry.
+  // The literal under test is the real source text; only its free
+  // identifiers are stubbed.
+  function evaluateJsonLd(literal: string): unknown {
+    const scope = {
+      config: {
+        site: { title: "SendCMS", logo: "/logo.png" },
+        metadata: {
+          meta_description: "SendCMS — contact forms for any website.",
+          meta_image: "/og.png",
+          meta_author: "SendCMS",
+        },
+      },
+      baseUrl: "https://sendcms.bond",
+      pageUrl: "https://sendcms.bond/docs/rest-api",
+      slug: "rest-api",
+      doc: {
+        title: "REST API",
+        description:
+          "The SendCMS REST API: submit forms, list submissions, and manage domains.",
+      },
+      getDocLastModified: () => new Date("2026-11-26T00:00:00Z"),
+      marketingUrl: () => "https://sendcms.bond",
+      entries: [
+        {
+          version: "1.0.0",
+          date: "2026-11-26",
+          changes: ["First public release."],
+        },
+      ],
+      offers: [
+        {
+          "@type": "Offer",
+          name: "Pro",
+          description: "Pro plan",
+          price: "9",
+          priceCurrency: "USD",
+          availability: "https://schema.org/InStock",
+          url: "https://sendcms.bond/pricing",
+        },
+      ],
+    }
+    const keys = Object.keys(scope)
+    const fn = new Function(...keys, `return (${literal})`)
+    return fn(...Object.values(scope))
+  }
+
+  // The script content the component emits is JSON.stringify of the
+  // object — parse that exact content back.
+  function parsedJsonLdFor(rel: string): unknown {
+    const literal = extractJsonLdObject(read(rel), rel)
+    return JSON.parse(JSON.stringify(evaluateJsonLd(literal))) as unknown
+  }
+
+  function assertValidJsonLd(parsed: unknown, label: string): void {
+    expect(parsed, label).toBeTypeOf("object")
+    const obj = parsed as Record<string, unknown>
+    expect(obj["@context"], `${label} @context`).toBe("https://schema.org")
+    const graph = obj["@graph"]
+    if (Array.isArray(graph)) {
+      expect(graph.length, `${label} @graph`).toBeGreaterThan(0)
+      for (const entry of graph as Record<string, unknown>[]) {
+        expect(typeof entry["@type"], `${label} @graph entry @type`).toBe(
+          "string"
+        )
+      }
+    } else {
+      expect(typeof obj["@type"], `${label} @type`).toBe("string")
+    }
+  }
+
+  it("marketing SiteSchema: @graph entries are WebSite + Organization", () => {
+    const parsed = parsedJsonLdFor(
+      "apps/marketing/components/site-schema.tsx"
+    ) as { "@graph": { "@type": string }[] }
+    assertValidJsonLd(parsed, "SiteSchema")
+    expect(parsed["@graph"].map((e) => e["@type"]).sort()).toEqual([
+      "Organization",
+      "WebSite",
+    ])
+  })
+
+  it("marketing ProductSchema: top-level @type Product", () => {
+    const parsed = parsedJsonLdFor(
+      "apps/marketing/components/product-schema.tsx"
+    ) as { "@type": string }
+    assertValidJsonLd(parsed, "ProductSchema")
+    expect(parsed["@type"]).toBe("Product")
+  })
+
+  it("docs page: @graph entries are TechArticle + BreadcrumbList", () => {
+    const parsed = parsedJsonLdFor("apps/docs/app/docs/[slug]/page.tsx") as {
+      "@graph": { "@type": string }[]
+    }
+    assertValidJsonLd(parsed, "DocPage")
+    expect(parsed["@graph"].map((e) => e["@type"]).sort()).toEqual([
+      "BreadcrumbList",
+      "TechArticle",
+    ])
+  })
+
+  it("changelog page: every @graph entry is a BlogPosting", () => {
+    const parsed = parsedJsonLdFor("apps/updates/app/changelog/page.tsx") as {
+      "@graph": { "@type": string }[]
+    }
+    assertValidJsonLd(parsed, "ChangelogPage")
+    expect(parsed["@graph"].length).toBeGreaterThan(0)
+    for (const entry of parsed["@graph"]) {
+      expect(entry["@type"]).toBe("BlogPosting")
+    }
+  })
+
+  it("negative control: the same assertions fail on malformed JSON-LD", () => {
+    // Missing @context.
+    expect(() =>
+      assertValidJsonLd({ "@type": "WebSite" }, "missing @context")
+    ).toThrow()
+    // @graph entry without @type.
+    expect(() =>
+      assertValidJsonLd(
+        {
+          "@context": "https://schema.org",
+          "@graph": [{ "@type": "WebSite" }, { name: "no type" }],
+        },
+        "graph entry without @type"
+      )
+    ).toThrow()
+    // No @type at all.
+    expect(() =>
+      assertValidJsonLd({ "@context": "https://schema.org" }, "no @type")
+    ).toThrow()
+    // Unparseable script content.
+    expect(() => JSON.parse("{not json")).toThrow()
+  })
+})

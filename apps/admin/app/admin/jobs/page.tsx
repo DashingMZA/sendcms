@@ -15,6 +15,10 @@ import {
   listEmailJobsForAdmin,
   type AdminEmailJobListItem,
 } from "@sendcms/notifications"
+import {
+  listUnconfirmedForceCancels,
+  type UnconfirmedForceCancelRow,
+} from "@sendcms/plans"
 import { AdminEmailJobListQuerySchema } from "@sendcms/notifications/validators"
 import {
   CronRunsQuerySchema,
@@ -42,6 +46,10 @@ import {
   JobsWorkerCard,
   type JobsWorkerStatus,
 } from "@/components/admin/jobs-worker-card"
+import {
+  JobsForceCancelTable,
+  type ForceCancelCheckRow,
+} from "@/components/admin/jobs-force-cancel-table"
 import { JobsRunNowButton } from "@/components/admin/jobs-run-now-button"
 
 // Page <title> follows the page locale (I18N-204): the title
@@ -139,12 +147,33 @@ function toClientRun(row: {
   }
 }
 
-// Admin jobs page (Phase C, plan §3.6). Three sections, one page:
+/** Serialise a force-cancel reconciliation row for the client table
+    (dates → ISO strings; the user flattened, like the queue table's
+    flat ownerName / ownerEmail). */
+function toClientForceCancelRow(
+  row: UnconfirmedForceCancelRow
+): ForceCancelCheckRow {
+  return {
+    id: row.id,
+    userName: row.user.name,
+    userEmail: row.user.email,
+    provider: row.provider,
+    providerSubscriptionId: row.providerSubscriptionId,
+    reason: row.reason,
+    forcedAt: toIso(row.forcedAt),
+    providerLastError: row.providerLastError,
+    providerDashboardUrl: row.providerDashboardUrl,
+  }
+}
+
+// Admin jobs page (Phase C, plan §3.6). Four sections, one page:
 // the queue (StatCard row from getEmailQueueDepth + email-job table),
-// the cron runs (CronRun table), and the worker (derived status
-// card). The server fetches via the service layer and passes
-// initialData down; the client tables own tabs, filters, and URL
-// pagination. Query parsing uses the route-validated zod schemas
+// the force-cancel reconciliation list (Stream D, plan §2.3 D7 —
+// CANCELED + providerCancelConfirmed = false, newest first), the cron
+// runs (CronRun table), and the worker (derived status card). The
+// server fetches via the service layer and passes initialData down;
+// the client tables own tabs, filters, and URL pagination. Query
+// parsing uses the route-validated zod schemas
 // (AdminEmailJobListQuerySchema / CronRunsQuerySchema), like the
 // payments page uses PaymentsQuerySchema.
 //
@@ -199,12 +228,16 @@ export default async function AdminJobsPage({
       : (session.user.adminRole ?? "PLATFORM_USER")
   const canManage = adminCan(actorRole, "MANAGE_JOBS")
 
-  const [depth, queue, runs, latestRun] = await Promise.all([
-    getEmailQueueDepth(),
-    listEmailJobsForAdmin(session, queueFilters),
-    listCronRuns(session, cronFilters),
-    getLatestCronRun(session),
-  ])
+  const [depth, queue, runs, latestRun, unconfirmedForceCancels] =
+    await Promise.all([
+      getEmailQueueDepth(),
+      listEmailJobsForAdmin(session, queueFilters),
+      listCronRuns(session, cronFilters),
+      getLatestCronRun(session),
+      // Stream D (plan §2.3 D7): the reconciliation list — VIEW_JOBS
+      // gated in the service, like the rest of this page.
+      listUnconfirmedForceCancels(session),
+    ])
 
   const queuePage: JobsQueuePage = {
     items: queue.items.map(toClientJob),
@@ -221,6 +254,7 @@ export default async function AdminJobsPage({
     totalPages: runs.totalPages,
   }
   const latestClientRun = latestRun ? toClientRun(latestRun) : null
+  const forceCancelRows = unconfirmedForceCancels.map(toClientForceCancelRow)
 
   const lastCompletedJob = queuePage.items.find(
     (job) => job.status === "SENT" || job.status === "FAILED"
@@ -308,6 +342,22 @@ export default async function AdminJobsPage({
             initialData={queuePage}
             filters={queueFilters}
             tab={tab}
+            canManage={canManage}
+          />
+        </section>
+
+        <section aria-labelledby="jobs-force-cancel-heading">
+          <h2
+            id="jobs-force-cancel-heading"
+            className="mb-3 text-lg font-semibold tracking-tight"
+          >
+            {t("checkTitle")}
+          </h2>
+          <p className="mb-4 text-sm text-muted-foreground">
+            {t("checkDescription")}
+          </p>
+          <JobsForceCancelTable
+            initialData={forceCancelRows}
             canManage={canManage}
           />
         </section>

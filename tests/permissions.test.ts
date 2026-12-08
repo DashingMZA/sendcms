@@ -45,6 +45,9 @@ const ALL_CAPABILITIES: PlatformCapability[] = [
   // Seven Admin Pages, Phase C — Jobs (plan §3.6, Q9)
   "VIEW_JOBS",
   "MANAGE_JOBS",
+  // Decisions follow-up (2026-12-06) — force-cancel, SUPER_ADMIN +
+  // owner only.
+  "MANAGE_FORCE_CANCEL",
 ]
 
 describe("platformCan", () => {

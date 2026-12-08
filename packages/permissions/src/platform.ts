@@ -44,6 +44,11 @@ export type PlatformCapability =
   // owner (requeue a FAILED job, manual cron run).
   | "VIEW_JOBS"
   | "MANAGE_JOBS"
+  // Decisions follow-up (2026-12-06, owner-approved force-cancel):
+  // MANAGE_FORCE_CANCEL is SUPER_ADMIN + owner only — it reverses
+  // the deliberate BIL-001/BIL-082 provider-first invariant, so no
+  // other role holds it. Mirrors MANAGE_JOBS.
+  | "MANAGE_FORCE_CANCEL"
 
 const PLATFORM_PERMISSIONS: Record<
   PlatformRole,
@@ -81,6 +86,7 @@ const PLATFORM_PERMISSIONS: Record<
     "MANAGE_BILLING",
     "VIEW_JOBS",
     "MANAGE_JOBS",
+    "MANAGE_FORCE_CANCEL",
   ],
   PLATFORM_USER: [],
 }
@@ -134,6 +140,11 @@ const ADMIN_CAPABILITIES: readonly PlatformCapability[] = [
   // Seven Admin Pages, Phase C — Jobs (plan §3.6, Q9).
   "VIEW_JOBS",
   "MANAGE_JOBS",
+  // Decisions follow-up (2026-12-06): force-cancel is SUPER_ADMIN +
+  // owner only (SUPER_ADMIN gets every ADMIN_CAPABILITIES entry
+  // except MANAGE_ADMINISTRATORS, so it lands there automatically;
+  // MANAGER and SUPPORT lists below deliberately omit it).
+  "MANAGE_FORCE_CANCEL",
 ]
 
 export const ADMIN_ROLE_CAPABILITIES: Record<

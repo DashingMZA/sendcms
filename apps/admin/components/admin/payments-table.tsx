@@ -413,28 +413,35 @@ export function PaymentsTable({ initialData, filters, tab, canRefund }: Props) {
                 </Table>
               </div>
 
-              <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span>{t("showing", { from, to, total: list.total })}</span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={list.page <= 1}
-                    onClick={() => setPage(list.page - 1)}
-                  >
-                    {t("previous")}
-                  </Button>
-                  <span className="self-center">
-                    {t("pageOf", { page: list.page, totalPages: pageCount })}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={list.page >= pageCount}
-                    onClick={() => setPage(list.page + 1)}
-                  >
-                    {t("next")}
-                  </Button>
+              <div className="flex flex-col gap-2">
+                {list.truncated === true && (
+                  <p className="text-sm text-muted-foreground">
+                    {t("refundedTruncatedNote")}
+                  </p>
+                )}
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <span>{t("showing", { from, to, total: list.total })}</span>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={list.page <= 1}
+                      onClick={() => setPage(list.page - 1)}
+                    >
+                      {t("previous")}
+                    </Button>
+                    <span className="self-center">
+                      {t("pageOf", { page: list.page, totalPages: pageCount })}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={list.page >= pageCount}
+                      onClick={() => setPage(list.page + 1)}
+                    >
+                      {t("next")}
+                    </Button>
+                  </div>
                 </div>
               </div>
             </>

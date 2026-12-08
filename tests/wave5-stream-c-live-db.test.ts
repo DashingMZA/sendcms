@@ -505,6 +505,20 @@ describe.skipIf(!enabled)(
         isEnabled: true,
         reason: "Wave5 test",
       })
+      // ADM-092 (decisions follow-up, 2026-12-06): flag deletion is
+      // irreversible, so it needs step-up — without a live proof the
+      // delete is refused and the flag (and its override) survive.
+      await expect(
+        deleteFlag(ownerSession, key, { reason: "Wave5 cleanup" })
+      ).rejects.toMatchObject({ status: 403 })
+      expect((await getFlag(ownerSession, key)).key).toBe(key)
+      await seedStepUp(owner.id)
+      // The system-flag 422 fires BEFORE requireStepUp (cheap guard
+      // first), so the seeded proof must survive it — and then still
+      // authorize the real delete below.
+      await expect(
+        deleteFlag(ownerSession, "ai-spam-rescore", { reason: "x" })
+      ).rejects.toMatchObject({ status: 422 })
       const removed = await deleteFlag(ownerSession, key, {
         reason: "Wave5 cleanup",
       })
@@ -518,9 +532,6 @@ describe.skipIf(!enabled)(
       })
       const events = await auditEventsFor(key)
       expect(events).toContain("flag-deleted")
-      await expect(
-        deleteFlag(ownerSession, "ai-spam-rescore", { reason: "x" })
-      ).rejects.toMatchObject({ status: 422 })
     })
 
     it("ADM-093: 25 announcements — page 2 holds rows 21-25, filters match exactly", async () => {

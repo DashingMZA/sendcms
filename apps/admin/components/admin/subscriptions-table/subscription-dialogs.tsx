@@ -6,10 +6,12 @@
 import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { RiCloseLine, RiSearchLine } from "@remixicon/react"
+import { ApiClientError } from "@sendcms/shared"
 import { useAdminUsers } from "@sendcms/admin-users/queries"
 import {
   useAssignSubscription,
   useCancelSubscription,
+  useForceCancelSubscription,
   usePlans,
 } from "@sendcms/plans/queries"
 import {
@@ -33,6 +35,7 @@ import {
   useLocale,
   useTranslation,
 } from "@/components/admin/translation-provider"
+import { StepUpDialog } from "../step-up-dialog"
 import { formatPrice } from "../plan-format"
 
 const DEBOUNCE_MS = 300
@@ -239,14 +242,26 @@ export function AssignDialog({
 export function CancelDialog({
   subscriptionId,
   onClose,
+  // Display-only gate for the force action (Stream D, plan §2.3 D9):
+  // the route + service enforce MANAGE_FORCE_CANCEL for real. Both
+  // call sites pass adminCan(actorRole, "MANAGE_FORCE_CANCEL") — the
+  // capability check, not a raw adminRole string, so the platform
+  // owner (who holds every capability) is covered too.
+  canForceCancel = false,
 }: {
   subscriptionId: string
   onClose: () => void
+  canForceCancel?: boolean
 }) {
   const { t } = useTranslation("subscriptions")
   const [mode, setMode] = useState<"immediate" | "periodEnd">("periodEnd")
   const [reason, setReason] = useState("")
   const cancel = useCancelSubscription(subscriptionId)
+  const forceCancel = useForceCancelSubscription(subscriptionId)
+  // Armed only when the normal cancel just failed with a provider
+  // 502 — the force action is never offered up front.
+  const [forceOffer, setForceOffer] = useState(false)
+  const [stepUpOpen, setStepUpOpen] = useState(false)
 
   async function confirm() {
     try {
@@ -256,70 +271,116 @@ export function CancelDialog({
       })
       toast.success(t("toastCanceled"))
       onClose()
+    } catch (err) {
+      // Global mutation error toast already shown. A provider 502
+      // leaves the dialog open and arms the force action (SUPER_ADMIN
+      // + owner only, via canForceCancel) — the strict default flow
+      // stays strict; force-cancel is the explicit escape hatch.
+      if (err instanceof ApiClientError && err.status === 502) {
+        setForceOffer(true)
+      }
+    }
+  }
+
+  // Force-cancel runs only after the shared StepUpDialog verifies —
+  // the payments-refund / Jobs-requeue shape, not a new pattern. The
+  // service 403s without a fresh step-up verification as the backstop.
+  // Reason is mandatory for force-cancel, so the button stays
+  // disabled while the reason input is empty.
+  async function confirmForce() {
+    if (!reason.trim()) return
+    try {
+      await forceCancel.mutateAsync({ reason: reason.trim() })
+      toast.success(t("toastForceCanceled"))
+      onClose()
     } catch {
       // Global mutation error toast already shown.
     }
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("cancelTitle")}</DialogTitle>
-          <DialogDescription>{t("cancelDescription")}</DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-3">
-          <div className="space-y-1">
-            <Label htmlFor="cancel-mode">{t("cancelTitle")}</Label>
-            <Select
-              value={mode}
-              onValueChange={(value) =>
-                setMode(value as "immediate" | "periodEnd")
-              }
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose()
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("cancelTitle")}</DialogTitle>
+            <DialogDescription>{t("cancelDescription")}</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="cancel-mode">{t("cancelTitle")}</Label>
+              <Select
+                value={mode}
+                onValueChange={(value) =>
+                  setMode(value as "immediate" | "periodEnd")
+                }
+              >
+                <SelectTrigger id="cancel-mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="periodEnd">
+                    {t("cancelAtPeriodEnd")}
+                  </SelectItem>
+                  <SelectItem value="immediate">
+                    {t("cancelImmediate")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="cancel-reason">{t("cancelReasonLabel")}</Label>
+              <Textarea
+                id="cancel-reason"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={t("cancelReasonPlaceholder")}
+                maxLength={500}
+                rows={3}
+              />
+            </div>
+            {forceOffer && canForceCancel && (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              >
+                {t("forceCancelWarning")}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={onClose}>
+              {t("cancel")}
+            </Button>
+            {forceOffer && canForceCancel && (
+              <Button
+                variant="destructive"
+                onClick={() => setStepUpOpen(true)}
+                disabled={forceCancel.isPending || reason.trim() === ""}
+              >
+                {t("forceCancelSubmit")}
+              </Button>
+            )}
+            <Button
+              variant="destructive"
+              onClick={confirm}
+              disabled={cancel.isPending}
             >
-              <SelectTrigger id="cancel-mode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="periodEnd">
-                  {t("cancelAtPeriodEnd")}
-                </SelectItem>
-                <SelectItem value="immediate">
-                  {t("cancelImmediate")}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="cancel-reason">{t("cancelReasonLabel")}</Label>
-            <Textarea
-              id="cancel-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={t("cancelReasonPlaceholder")}
-              maxLength={500}
-              rows={3}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={confirm}
-            disabled={cancel.isPending}
-          >
-            {t("cancelSubmit")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+              {t("cancelSubmit")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <StepUpDialog
+        open={stepUpOpen}
+        onOpenChange={setStepUpOpen}
+        onVerified={() => void confirmForce()}
+      />
+    </>
   )
 }

@@ -47,10 +47,10 @@ flowchart TB
 
 ## Capabilities
 
-28 admin capabilities. (The "23" in the Phase 2 record was the
+29 admin capabilities. (The "23" in the Phase 2 record was the
 count then; Phase 7 added `MANAGE_ANNOUNCEMENTS`, Phase 8 added
 `VIEW_BILLING` + `MANAGE_BILLING`, Phase C added `VIEW_JOBS` +
-`MANAGE_JOBS`.)
+`MANAGE_JOBS`, Decisions follow-up added `MANAGE_FORCE_CANCEL`.)
 
 | Capability                   | Guards                                                                                                    |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -80,8 +80,9 @@ count then; Phase 7 added `MANAGE_ANNOUNCEMENTS`, Phase 8 added
 | `MANAGE_ADMINISTRATORS`      | Managing administrators (owner-only)                                                                      |
 | `VIEW_BILLING`               | Billing provider reads                                                                                    |
 | `MANAGE_BILLING`             | Billing provider enable/disable + countries                                                               |
-| `VIEW_JOBS`                  | Jobs page reads                                                                                             |
-| `MANAGE_JOBS`                | Requeue a FAILED email job, manual email-outbox cron run (both + step-up re-auth)                           |
+| `VIEW_JOBS`                  | Jobs page reads                                                                                           |
+| `MANAGE_JOBS`                | Requeue a FAILED email job, manual email-outbox cron run (both + step-up re-auth)                         |
+| `MANAGE_FORCE_CANCEL`        | Force-cancel a subscription when the provider does not confirm (+ step-up re-auth)                        |
 
 Three legacy capabilities exist outside the admin set and stay
 owner-only: `VIEW_NOTICE_BOARD`, `VIEW_ADMINISTRATION`,
@@ -89,7 +90,7 @@ owner-only: `VIEW_NOTICE_BOARD`, `VIEW_ADMINISTRATION`,
 
 ## Role matrix
 
-✓ = the role holds the capability. The owner holds all 28 (plus
+✓ = the role holds the capability. The owner holds all 29 (plus
 the 3 legacy ones). A plain customer holds none.
 
 | Capability                   | SUPER_ADMIN | MANAGER | SUPPORT |
@@ -122,11 +123,12 @@ the 3 legacy ones). A plain customer holds none.
 | `MANAGE_BILLING`             |      ✓      |    —    |    —    |
 | `VIEW_JOBS`                  |      ✓      |    ✓    |    ✓    |
 | `MANAGE_JOBS`                |      ✓      |    —    |    —    |
+| `MANAGE_FORCE_CANCEL`        |      ✓      |    —    |    —    |
 
 Notes on the map:
 
 - **SUPER_ADMIN** is "full access except managing
-  administrators" — 27 of 28. `MANAGE_ADMINISTRATORS` is
+  administrators" — 28 of 29. `MANAGE_ADMINISTRATORS` is
   owner-only.
 - **MANAGER** is view + manage users and subscriptions, inspect
   plans and usage, read audit logs and AI usage, read billing,
@@ -220,26 +222,29 @@ OUT of scope, not gaps: step-up is for actions that cannot be
 undone or that change who can administer the platform, not for
 every privileged write.
 
-| Action                                   | Function                                                       | Step-up                                                                          |
-| ---------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Disable a user                           | `disableUser` (`@sendcms/admin-users`)                         | ✓                                                                                |
-| Change a user's admin role               | `setAdminRole` (`@sendcms/admin-users`)                        | ✓                                                                                |
-| Toggle the MCP kill-switch               | `setMcpSettings` (`@sendcms/mcp-admin`)                        | ✓                                                                                |
-| Revoke an MCP key                        | `revokeMcpKey` (`@sendcms/mcp-admin`)                          | ✓                                                                                |
-| Review a deletion request (approve only) | `reviewDeletionRequest` (`@sendcms/platform-ops`)              | ✓ (approve only — a reject needs no step-up)                                     |
-| Execute the erasure                      | `executeErasure` (`@sendcms/platform-ops`)                     | ✓                                                                                |
-| Suspend a user                           | `suspendUser`                                                  | — (reversible; reactivation restores access)                                     |
-| Reactivate / restore a user              | `reactivateUser` / `restoreUser`                               | —                                                                                |
-| Approve a user                           | `approveUser` (`@sendcms/admin-users`)                         | — (reversible; approval is undone by suspending)                                 |
-| Reject a user                            | `rejectUser` (`@sendcms/admin-users`)                          | — (reversible; rejection is undone by restoring)                                 |
-| Revoke a user's API keys                 | `revokeUserApiKeys` (`@sendcms/admin-users`)                   | ✓ (SEC-103 / ADM-009 — destructive, account-wide)                                |
-| Revoke a user's sessions                 | `revokeUserSessions` (`@sendcms/admin-users`)                  | — (reversible by signing in again)                                               |
-| Migrate a subscription to another plan   | `executeMigration` (`@sendcms/plans`)                          | — (reversible by migrating back; no data destroyed)                              |
-| Publish / archive a plan version         | `publishPlanVersion` / `archivePlan` (`@sendcms/plans`)        | — (archive is reversible; publish is a capability-gated content change)          |
-| Assign / cancel a subscription           | `assignSubscription` / `cancelSubscription` (`@sendcms/plans`) | — (reversible by assigning again; no data destroyed)                             |
-| Change a billing provider's config       | `setProviderConfig` (`@sendcms/billing`)                       | — (reversible; a provider can be re-enabled)                                     |
-| Requeue an email job (admin)             | `requeueEmailJobForAdmin` (`@sendcms/notifications`)           | ✓ (MANAGE_JOBS + step-up — one password entry authorizes exactly one requeue)    |
-| Run the email-outbox cron manually       | `runManualEmailOutboxCron` (`@sendcms/cron`)                   | ✓ (MANAGE_JOBS + step-up — one password entry authorizes exactly one manual run) |
+| Action                                   | Function                                                       | Step-up                                                                              |
+| ---------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Disable a user                           | `disableUser` (`@sendcms/admin-users`)                         | ✓                                                                                    |
+| Change a user's admin role               | `setAdminRole` (`@sendcms/admin-users`)                        | ✓                                                                                    |
+| Toggle the MCP kill-switch               | `setMcpSettings` (`@sendcms/mcp-admin`)                        | ✓                                                                                    |
+| Revoke an MCP key                        | `revokeMcpKey` (`@sendcms/mcp-admin`)                          | ✓                                                                                    |
+| Review a deletion request (approve only) | `reviewDeletionRequest` (`@sendcms/platform-ops`)              | ✓ (approve only — a reject needs no step-up)                                         |
+| Execute the erasure                      | `executeErasure` (`@sendcms/platform-ops`)                     | ✓                                                                                    |
+| Suspend a user                           | `suspendUser`                                                  | — (reversible; reactivation restores access)                                         |
+| Reactivate / restore a user              | `reactivateUser` / `restoreUser`                               | —                                                                                    |
+| Approve a user                           | `approveUser` (`@sendcms/admin-users`)                         | — (reversible; approval is undone by suspending)                                     |
+| Reject a user                            | `rejectUser` (`@sendcms/admin-users`)                          | — (reversible; rejection is undone by restoring)                                     |
+| Revoke a user's API keys                 | `revokeUserApiKeys` (`@sendcms/admin-users`)                   | ✓ (SEC-103 / ADM-009 — destructive, account-wide)                                    |
+| Revoke a user's sessions                 | `revokeUserSessions` (`@sendcms/admin-users`)                  | — (reversible by signing in again)                                                   |
+| Migrate a subscription to another plan   | `executeMigration` (`@sendcms/plans`)                          | — (reversible by migrating back; no data destroyed)                                  |
+| Publish / archive a plan version         | `publishPlanVersion` / `archivePlan` (`@sendcms/plans`)        | — (archive is reversible; publish is a capability-gated content change)              |
+| Assign / cancel a subscription           | `assignSubscription` / `cancelSubscription` (`@sendcms/plans`) | — (reversible by assigning again; no data destroyed)                                 |
+| Change a billing provider's config       | `setProviderConfig` (`@sendcms/billing`)                       | — (reversible; a provider can be re-enabled)                                         |
+| Requeue an email job (admin)             | `requeueEmailJobForAdmin` (`@sendcms/notifications`)           | ✓ (MANAGE_JOBS + step-up — one password entry authorizes exactly one requeue)        |
+| Run the email-outbox cron manually       | `runManualEmailOutboxCron` (`@sendcms/cron`)                   | ✓ (MANAGE_JOBS + step-up — one password entry authorizes exactly one manual run)     |
+| Delete a feature flag                    | `deleteFlag` (`@sendcms/platform-ops`)                         | ✓ (ADM-092 — irreversible; flag + overrides deleted in one transaction)              |
+| Force-cancel a subscription              | `forceCancelSubscription` (`@sendcms/plans`)                   | ✓ (owner approval 2026-12-06 — local cancel when the provider does not confirm)      |
+| Mark a force-cancel checked              | `markForceCancelChecked` (`@sendcms/plans`)                    | ✓ (MANAGE_JOBS + step-up — audited attestation that the provider cancel was checked) |
 
 **DOC-003 addendum (2026-11-28):** the Approve / Reject rows above
 are no scope change — both actions are reversible (suspend undoes an
@@ -266,6 +271,24 @@ unchanged — step-up applies to the admin variant only. Proven by
 (`packages/modules/cron/src/service.ts:634`, `requireStepUp` at
 :648); the Jobs page (`apps/admin/app/admin/jobs/page.tsx`) opens
 the step-up dialog before either write.
+
+**Decisions follow-up addendum (2026-12-06):** the owner approved three
+scope amendments on 2026-12-06, recorded in the last three rows above.
+(1) Flag DELETE (`deleteFlag`, ADM-092): deleting a flag is
+irreversible — the flag and its per-user overrides go in one
+transaction — so it joins the in-scope list; the step-up check sits
+last, after every cheap guard (including the server-side system-flag
+422), immediately before the write. (2) Subscription force-cancel
+(`forceCancelSubscription`, `@sendcms/plans`): the new local-only
+cancel path is step-up gated the same way. (3) Marking a force-cancel
+checked (`markForceCancelChecked`, `@sendcms/plans`): the audited
+attestation flips the reconciliation flag and clears the Jobs-page
+row, so it is step-up gated the same way (MANAGE_JOBS + step-up).
+Normal subscription cancel
+(`cancelSubscription`) stays OUT of scope — it is reversible by
+assigning again and destroys no data. The 2026-11-24 SEC-104 scope
+decision stands otherwise unchanged; the canonical in-code record is
+the `packages/security/src/step-up.ts` header comment.
 
 The verify endpoint is `POST /api/v1/admin/step-up/verify`
 (`apps/api/app/api/v1/admin/step-up/verify/route.ts`). The

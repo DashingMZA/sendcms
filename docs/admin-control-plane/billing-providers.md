@@ -128,6 +128,13 @@ Freemius plan versions (see below).
   mapping refuses checkout with a clear 422.
 - **Gumroad:** throws a clear 422. It is registered in the admin
   app like the others, but there is no automated checkout to offer.
+  Gumroad has no subscription-cancel API either, so a normal cancel
+  refuses with 502 and force-cancel (`MANAGE_FORCE_CANCEL`,
+  SUPER_ADMIN + owner only, step-up + mandatory reason) is the only
+  local cancel path — the provider keeps billing until the
+  subscription is canceled in the Gumroad dashboard, so every
+  force-cancel shows on the Jobs-page "needs provider check" list
+  until an admin marks it checked.
 
 The customer country comes from IP geo headers
 (`x-vercel-ip-country`, `cf-ipcountry` — `countryFromHeaders` in
@@ -182,7 +189,7 @@ Which status an unconfigured Polar returns depends on which value is
 missing; the two must not be conflated:
 
 - Missing `POLAR_WEBHOOK_SECRET` → **503** `Polar is not
-  configured`, thrown by `verifyPolarWebhook`
+configured`, thrown by `verifyPolarWebhook`
   (`packages/modules/billing/src/providers/polar.ts:284`). A missing
   webhook secret is a server-side misconfiguration the provider
   retries (BIL-101), not a permanent failure — hence 503, not 422.

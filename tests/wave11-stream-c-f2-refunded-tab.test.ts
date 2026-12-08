@@ -823,3 +823,55 @@ describe("F2 — the Refunded tab after a recorded refund", () => {
     expect(page.payments[0].id).toBe("ev-1")
   })
 })
+
+// ─── F2 follow-up (decisions follow-up, Stream C) — truncated flag ──
+// The refunded tab caps its candidate fetch at 500
+// (REFUNDED_TAB_CANDIDATE_CAP); `list.total` is post-cap, so the UI
+// cannot tell a complete list from a cut-off one without the flag.
+describe("F2 follow-up — refunded list exposes truncation", () => {
+  it("a capped fetch (exactly 500 candidates) reports truncated: true", async () => {
+    for (let i = 0; i < 500; i++) {
+      seedEvent({
+        id: `ev-ref-${i}`,
+        kind: "PAYMENT_REFUNDED",
+        eventType: "charge.refunded",
+        providerEventId: `evt-ref-${i}`,
+        createdAt: at("2026-11-26T10:00:00Z"),
+      })
+    }
+    const page = await listPayments(ownerActor(), filtersFor("refunded"))
+    expect(page.total).toBe(500)
+    expect(page.truncated).toBe(true)
+  })
+
+  it("fewer than 500 candidates reports truncated: false", async () => {
+    seedEvent({
+      id: "ev-ref-1",
+      kind: "PAYMENT_REFUNDED",
+      eventType: "charge.refunded",
+      providerEventId: "evt-ref-1",
+      createdAt: at("2026-11-26T10:00:00Z"),
+    })
+    seedEvent({
+      id: "ev-ref-2",
+      kind: "PAYMENT_REFUNDED",
+      eventType: "charge.refunded",
+      providerEventId: "evt-ref-2",
+      createdAt: at("2026-11-26T10:00:00Z"),
+    })
+    const page = await listPayments(ownerActor(), filtersFor("refunded"))
+    expect(page.total).toBe(2)
+    expect(page.truncated).toBe(false)
+  })
+
+  it("the other tabs do not set the flag (it is refunded-only)", async () => {
+    seedEvent({
+      id: "ev-1",
+      kind: "PAYMENT_SUCCEEDED",
+      providerEventId: "evt-1",
+      createdAt: at("2026-11-26T10:00:00Z"),
+    })
+    const page = await listPayments(ownerActor(), filtersFor("all"))
+    expect(page.truncated).toBeUndefined()
+  })
+})

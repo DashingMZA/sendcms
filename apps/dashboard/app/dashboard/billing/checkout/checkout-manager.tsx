@@ -99,7 +99,6 @@ export function CheckoutManager({
     data: plans,
     isLoading: plansLoading,
     isError: plansError,
-    error: plansErrorDetail,
     refetch: refetchPlans,
   } = usePublishedPlans()
   const { data: countries } = usePublicCountries()
@@ -185,21 +184,13 @@ export function CheckoutManager({
             ) : plansError ? (
               <div className="flex flex-col gap-3">
                 <p className="text-sm text-destructive">
-                  {plansErrorDetail.message}
+                  {t("plansLoadFailed")}
                 </p>
                 <div>
-                  {/* No retry string exists in the billing domain (and
-                  the nested provider loads only it), so the retry
-                  reuses the existing "change plan" action label — the
-                  click re-runs the plans query so the user can pick a
-                  plan. A dedicated retry string is a follow-up. */}
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      void refetchPlans()
-                    }}
-                  >
-                    {t("changePlan")}
+                  {/* The retry re-runs the plans query so the user can
+                  pick a plan. */}
+                  <Button variant="outline" onClick={() => void refetchPlans()}>
+                    {t("retry")}
                   </Button>
                 </div>
               </div>

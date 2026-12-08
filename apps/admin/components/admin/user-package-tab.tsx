@@ -365,6 +365,7 @@ export function UserPackageTab({
         <CancelDialog
           subscriptionId={subscription.id}
           onClose={() => setCancelOpen(false)}
+          canForceCancel={adminCan(actorRole, "MANAGE_FORCE_CANCEL")}
         />
       )}
       {overrideOpen && (

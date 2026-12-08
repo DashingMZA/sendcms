@@ -106,9 +106,9 @@ describe("authorization.md capability matrix drift (DOC-058)", () => {
     }
   })
 
-  it("Prose counts match the code (28 total, 27 of 28, 13, 6)", () => {
+  it("Prose counts match the code (29 total, 28 of 29, 13, 6)", () => {
     const total = adminCapabilities.length
-    expect(total).toBe(28)
+    expect(total).toBe(29)
     expect(doc).toMatch(new RegExp(`${total} admin capabilities`))
     expect(doc).toMatch(new RegExp(`all ${total} \\(plus`))
     const superAdmin = section(doc, "- **SUPER_ADMIN**", "- **MANAGER**")
