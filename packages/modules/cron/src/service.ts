@@ -505,21 +505,27 @@ function logCronRunLine(result: EmailOutboxCronResult): void {
   }
 }
 
-/** Runs the five scheduled email jobs (the Vercel cron route's entry
-    point; trigger VERCEL_CRON). The steps are independent, so they run
-    concurrently; each is isolated, so one throwing step never cancels
-    the others. Never throws for a step failure — those are reported
-    per step in the result. Every invocation writes a CronRun row. */
+/** Runs the five scheduled email jobs (the cron route's entry point).
+    The trigger recorded on the CronRun row defaults to VERCEL_CRON
+    (the Vercel cron sends no identifying header); the Cloudflare
+    cron-trigger worker identifies itself with the X-Cron-Trigger
+    header so its runs record CLOUDFLARE_CRON (Phase 4, Q3 — record
+    the trigger value from day one). The steps are independent, so
+    they run concurrently; each is isolated, so one throwing step
+    never cancels the others. Never throws for a step failure — those
+    are reported per step in the result. Every invocation writes a
+    CronRun row. */
 export async function runEmailOutboxCron(
   opts: {
     outboxLimit?: number
     rescoreLimit?: number
     digestLimit?: number
     reconcileLimit?: number
-  } = {}
+  } = {},
+  meta: { trigger?: CronTrigger } = {}
 ): Promise<EmailOutboxCronResult> {
   const { result } = await executeEmailOutboxCron(opts, {
-    trigger: "VERCEL_CRON",
+    trigger: meta.trigger ?? "VERCEL_CRON",
   })
   // PRF-018: the run completed — tell the dead-man's-switch monitor.
   // Awaited (bounded by the 5 s ping timeout) so a serverless

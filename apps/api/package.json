@@ -36,6 +36,7 @@
     "@sendcms/plans": "workspace:*",
     "@sendcms/platform-ops": "workspace:*",
     "@sendcms/security": "workspace:*",
+    "@sendcms/shared": "workspace:*",
     "@sendcms/submissions": "workspace:*",
     "@sendcms/support": "workspace:*",
     "@sendcms/users": "workspace:*",
@@ -45,12 +46,13 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^1.20.17",
+    "@opennextjs/cloudflare": "1.20.17",
     "@sendcms/config": "workspace:*",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^10.15.0",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "wrangler": "4.164.0"
   }
 }

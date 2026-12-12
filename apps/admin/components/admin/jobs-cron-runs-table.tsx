@@ -44,7 +44,8 @@ import {
 import { describeDuration } from "@/lib/jobs-format"
 import { formatDateTime } from "./plan-format"
 
-export type CronRunTrigger = "VERCEL_CRON" | "WORKER" | "MANUAL"
+export type CronRunTrigger =
+  "VERCEL_CRON" | "WORKER" | "MANUAL" | "CLOUDFLARE_CRON"
 export type CronRunStatus = "RUNNING" | "SUCCESS" | "PARTIAL" | "FAILED"
 
 /** One per-step breakdown entry (plan §3.6: `{ processed, sent,
@@ -110,12 +111,18 @@ const STATUS_LABEL_KEYS: Record<CronRunStatus, string> = {
   FAILED: "cronStatusFailed",
 }
 
-const TRIGGER_VALUES: CronRunTrigger[] = ["VERCEL_CRON", "WORKER", "MANUAL"]
+const TRIGGER_VALUES: CronRunTrigger[] = [
+  "VERCEL_CRON",
+  "WORKER",
+  "MANUAL",
+  "CLOUDFLARE_CRON",
+]
 
 const TRIGGER_LABEL_KEYS: Record<CronRunTrigger, string> = {
   VERCEL_CRON: "triggerVercelCron",
   WORKER: "triggerWorker",
   MANUAL: "triggerManual",
+  CLOUDFLARE_CRON: "triggerCloudflareCron",
 }
 
 const STEP_LABEL_KEYS: Record<string, string> = {

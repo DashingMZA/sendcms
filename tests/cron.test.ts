@@ -225,6 +225,46 @@ describe("GET /api/cron/email-outbox", () => {
     expect(mockCronRunDeleteMany).toHaveBeenCalledTimes(1)
   })
 
+  it("records CLOUDFLARE_CRON when the trigger worker identifies itself (Phase 4)", async () => {
+    const res = await GET(
+      new NextRequest(URL, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${SECRET}`,
+          "X-Cron-Trigger": "CLOUDFLARE_CRON",
+        },
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(mockCronRunCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          jobName: "EMAIL_OUTBOX",
+          trigger: "CLOUDFLARE_CRON",
+          status: "RUNNING",
+        }),
+      })
+    )
+  })
+
+  it("records VERCEL_CRON for any other X-Cron-Trigger value (Phase 4)", async () => {
+    const res = await GET(
+      new NextRequest(URL, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${SECRET}`,
+          "X-Cron-Trigger": "SOMETHING_ELSE",
+        },
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(mockCronRunCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ trigger: "VERCEL_CRON" }),
+      })
+    )
+  })
+
   it("is idempotent: a double call re-processes no jobs", async () => {
     let remaining = 2
     mockProcessOutbox.mockImplementation(async () => {

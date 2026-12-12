@@ -1,0 +1,32 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "sendcms-cron-trigger",
+  "compatibility_date": "2026-11-13",
+  // No compatibility_flags: this worker uses only Web-standard APIs
+  // (fetch, console, AbortSignal) — no Node.js APIs, so no
+  // nodejs_compat is needed. Keep it that way: the trigger must stay
+  // a plain HTTP caller with no database or Next.js dependency.
+  // Cloudflare Cron Trigger (Phase 4, migration plan §2): every
+  // 5 minutes. The daily Vercel cadence was a Hobby-plan artifact;
+  // the retry ladder's shortest rung is 1 min and the per-invocation
+  // caps are 25/step, so a 5-min cadence drains retries the same day
+  // instead of the next.
+  "triggers": {
+    "crons": ["*/5 * * * *"],
+  },
+  "main": "src/index.ts",
+  // The cron route URL, as a var so it changes without a code edit
+  // (staging/production). The handler falls back to this same URL
+  // when the var is unset.
+  "vars": {
+    "CRON_URL": "https://api.sendcms.bond/api/cron/email-outbox",
+  },
+  // LVE-014: Cloudflare built-in observability (logs + metrics).
+  "observability": {
+    "enabled": true,
+  },
+  // Secrets are NOT stored here. Set them in the Cloudflare
+  // dashboard (or `wrangler secret put`): CRON_SECRET — the SAME
+  // value as the api worker's, so the trigger passes the cron
+  // route's bearer check.
+}

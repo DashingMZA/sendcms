@@ -140,6 +140,7 @@
   "tabPending": "زیر التواء",
   "tabSending": "بھیجی جا رہی ہیں",
   "title": "جابز",
+  "triggerCloudflareCron": "کلاؤڈ فلیئر کرون",
   "triggerManual": "دستی",
   "triggerVercelCron": "ورسیل کرون",
   "triggerWorker": "ورکر",

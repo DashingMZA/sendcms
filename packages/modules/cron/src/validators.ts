@@ -9,7 +9,12 @@ import { z } from "zod"
 // Prisma enums stay identical.
 export const CronJobNameSchema = z.enum(["EMAIL_OUTBOX"])
 
-export const CronTriggerSchema = z.enum(["VERCEL_CRON", "WORKER", "MANUAL"])
+export const CronTriggerSchema = z.enum([
+  "VERCEL_CRON",
+  "WORKER",
+  "MANUAL",
+  "CLOUDFLARE_CRON",
+])
 
 export const CronRunStatusSchema = z.enum([
   "RUNNING",

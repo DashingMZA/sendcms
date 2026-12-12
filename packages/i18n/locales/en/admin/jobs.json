@@ -140,6 +140,7 @@
   "tabPending": "Pending",
   "tabSending": "Sending",
   "title": "Jobs",
+  "triggerCloudflareCron": "Cloudflare cron",
   "triggerManual": "Manual",
   "triggerVercelCron": "Vercel cron",
   "triggerWorker": "Worker",

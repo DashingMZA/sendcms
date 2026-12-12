@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "CronTrigger" ADD VALUE 'CLOUDFLARE_CRON';

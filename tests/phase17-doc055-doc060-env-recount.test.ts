@@ -8,8 +8,8 @@
 //     var shows up as "listed NOT referenced" (it is listed, but a
 //     script blind to `envInt` never sees the read).
 //   - DOC-060: `repository-inventory.md` §9 is regenerated from the
-//     recount script (with the DOC-055 `envInt` fix): 67 listed =
-//     67 referenced, 0 gap both directions; no dead
+//     recount script (with the DOC-055 `envInt` fix): 68 listed =
+//     68 referenced, 0 gap both directions; no dead
 //     `STRIPE_PUBLISHABLE_KEY`; the 8 vars Wave 12 omitted are present;
 //     the §9 header no longer contradicts itself on §9.2.
 import { execSync } from "node:child_process"
@@ -60,14 +60,14 @@ describe("Phase 17 findings fix — DOC-055/DOC-060 env recount + inventory §9"
   // step-up.test.ts convention for slow tests. (Vitest 5 takes options
   // as the SECOND argument — (name, fn, {...}) was removed in Vitest 4.)
   it(
-    "recount (with envInt reads) is 67 listed = 67 referenced, 0 gap both directions",
+    "recount (with envInt reads) is 68 listed = 68 referenced, 0 gap both directions",
     { timeout: 30_000 },
     () => {
       const out = runRecount()
-      expect(parseCount(out, "listed in .env.example")).toBe(67)
+      expect(parseCount(out, "listed in .env.example")).toBe(68)
       expect(
         parseCount(out, "referenced \\(app vars, after exclusions\\)")
-      ).toBe(67)
+      ).toBe(68)
       expect(parseList(out, "referenced NOT listed")).toEqual([])
       // Empty here proves the script sees the envInt read: a script blind
       // to envInt would list WORKER_POLL_TIMEOUT_MS as listed-not-referenced.
@@ -102,10 +102,12 @@ describe("Phase 17 findings fix — DOC-055/DOC-060 env recount + inventory §9"
       table.match(/`([A-Z][A-Z0-9_]*)`/g)!.map((s) => s.slice(1, -1))
     )
     expect(names).toEqual(listedInEnvExample())
-    expect(names.size).toBe(67)
-    // The 8 vars Wave 12 omitted, plus the DOC-055 var.
+    expect(names.size).toBe(68)
+    // The 8 vars Wave 12 omitted, plus the DOC-055 var, plus the
+    // Phase 4 cron-trigger var.
     for (const name of [
       "CRON_HEARTBEAT_URL",
+      "CRON_URL",
       "FREEMIUS_SANDBOX",
       "PORT",
       "RESEND_VERIFIED_DOMAINS",
@@ -119,17 +121,17 @@ describe("Phase 17 findings fix — DOC-055/DOC-060 env recount + inventory §9"
     }
     // Dead since BIL-020: no code reads it, not in .env.example.
     expect(names.has("STRIPE_PUBLISHABLE_KEY")).toBe(false)
-    expect(table).toContain("67 names (26 active + 41 commented)")
+    expect(table).toContain("68 names (26 active + 42 commented)")
   })
 
-  it("inventory §9.2/§9.3 record the post-fix 67/67/0 counts (DOC-060)", () => {
+  it("inventory §9.2/§9.3 record the post-fix 68/68/0 counts (DOC-060)", () => {
     const inv = read("docs/production-readiness/repository-inventory.md")
     expect(inv).toContain(
-      "### 9.2 Every var referenced in code — 67 distinct names"
+      "### 9.2 Every var referenced in code — 68 distinct names"
     )
-    expect(inv).toContain("67 listed = 67 referenced, 0 gap both directions")
+    expect(inv).toContain("68 listed = 68 referenced, 0 gap both directions")
     expect(inv).toContain(
-      "Everything in `.env.example` (67 of 67) is referenced in code"
+      "Everything in `.env.example` (68 of 68) is referenced in code"
     )
     expect(inv).toContain(
       "Referenced in code but NOT in `.env.example` (0 app vars)"
@@ -148,8 +150,8 @@ describe("Phase 17 findings fix — DOC-055/DOC-060 env recount + inventory §9"
     // Padding-insensitive: prettier re-pads table columns.
     const flatInv = inv.replace(/[ \t]+/g, " ")
     expect(flatInv).toContain(
-      "| Env var names in `.env.example` | 67 (26 active + 41 commented) |"
+      "| Env var names in `.env.example` | 68 (26 active + 42 commented) |"
     )
-    expect(flatInv).toContain("| Env var names referenced in code | 67 |")
+    expect(flatInv).toContain("| Env var names referenced in code | 68 |")
   })
 })

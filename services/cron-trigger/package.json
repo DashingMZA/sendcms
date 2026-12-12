@@ -1,0 +1,25 @@
+{
+  "dependencies": {
+    "@sendcms/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@sendcms/config": "workspace:*",
+    "typescript": "6.0.3",
+    "wrangler": "4.164.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./handler": "./src/handler.ts"
+  },
+  "main": "./src/index.ts",
+  "name": "@sendcms/cron-trigger",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "types": "./src/index.ts",
+  "version": "0.1.0"
+}

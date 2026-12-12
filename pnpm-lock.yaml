@@ -207,7 +207,7 @@ importers:
         specifier: 1.32.2
         version: 1.32.2(supports-color@10.2.2)(zod@4.6.7)
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@playwright/test':
         specifier: ^1.65.1
@@ -248,6 +248,9 @@ importers:
       '@sendcms/cron':
         specifier: workspace:*
         version: link:packages/modules/cron
+      '@sendcms/cron-trigger':
+        specifier: workspace:*
+        version: link:services/cron-trigger
       '@sendcms/database':
         specifier: workspace:*
         version: link:packages/database
@@ -372,7 +375,7 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@26.6.6)(@vitest/coverage-v8@5.1.2)(jsdom@31.0.1(@noble/hashes@2.4.0))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
       wrangler:
-        specifier: ^4.164.0
+        specifier: 4.164.0
         version: 4.164.0(@types/node@26.6.6)
 
   apps/admin:
@@ -466,7 +469,7 @@ importers:
         version: 2.0.8(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -486,6 +489,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   apps/api:
     dependencies:
@@ -558,6 +564,9 @@ importers:
       '@sendcms/security':
         specifier: workspace:*
         version: link:../../packages/security
+      '@sendcms/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@sendcms/submissions':
         specifier: workspace:*
         version: link:../../packages/modules/submissions
@@ -581,7 +590,7 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -601,6 +610,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   apps/dashboard:
     dependencies:
@@ -705,7 +717,7 @@ importers:
         version: 2.0.8(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -725,6 +737,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   apps/docs:
     dependencies:
@@ -751,7 +766,7 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -771,6 +786,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   apps/marketing:
     dependencies:
@@ -803,7 +821,7 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -823,6 +841,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   apps/updates:
     dependencies:
@@ -849,7 +870,7 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@opennextjs/cloudflare':
-        specifier: ^1.20.17
+        specifier: 1.20.17
         version: 1.20.17(next@16.4.6(@babel/core@7.29.0(supports-color@10.2.2))(@playwright/test@1.65.1)(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(wrangler@4.164.0(@types/node@26.6.6))
       '@sendcms/config':
         specifier: workspace:*
@@ -869,6 +890,9 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   packages/ai:
     dependencies:
@@ -2006,6 +2030,22 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+
+  services/cron-trigger:
+    dependencies:
+      '@sendcms/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@sendcms/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      wrangler:
+        specifier: 4.164.0
+        version: 4.164.0(@types/node@26.6.6)
 
   services/email-worker:
     dependencies:

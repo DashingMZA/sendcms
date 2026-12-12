@@ -926,6 +926,13 @@ enum CronTrigger {
   VERCEL_CRON
   WORKER
   MANUAL
+  // Phase 4 (Cloudflare Workers migration): the standalone scheduled
+  // trigger worker (services/cron-trigger) that fetches the cron
+  // route every 5 min. The trigger worker identifies itself with the
+  // X-Cron-Trigger header, and the cron route records CLOUDFLARE_CRON
+  // for those runs (runEmailOutboxCron's trigger parameter); anything
+  // without the header records VERCEL_CRON.
+  CLOUDFLARE_CRON
 }
 
 enum CronRunStatus {

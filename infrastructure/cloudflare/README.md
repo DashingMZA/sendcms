@@ -16,6 +16,7 @@ each app). There is no root `wrangler.jsonc`.
 - [Production URLs](#production-urls)
 - [Shared R2 bucket — known caveat](#shared-r2-bucket--known-caveat)
 - [Worker types (`cf-typegen`)](#worker-types-cf-typegen)
+- [Scheduled cron trigger](#scheduled-cron-trigger)
 - [What does NOT deploy here](#what-does-not-deploy-here)
 
 ## The six workers
@@ -94,8 +95,11 @@ For each app, create a Workers project with:
 
 - **Root directory:** `apps/<app>` (the build command runs there).
 - **Build command:** the `build.command` in that app's `wrangler.jsonc`
-  (`pnpm --filter @sendcms/database db:generate && pnpm -w run sdk:build
-&& npx @opennextjs/cloudflare build`). Or run it locally first:
+  (`pnpm --filter @sendcms/database db:generate
+&& npx @opennextjs/cloudflare build`). The api app's command
+additionally runs `pnpm -w run sdk:build` (SDK bundle) before the
+OpenNext build — api-only; the other five apps do not run it.
+  Or run it locally first:
   `pnpm --filter @sendcms/<app> build:cf`, then `wrangler deploy`
   from the app directory.
 - **Vars:** the `vars` in that app's `wrangler.jsonc` (see
@@ -125,9 +129,9 @@ Cloudflare dashboard (or `wrangler secret put`):
 
 | App                                           | Secrets                                                                                                                                                                                                   |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api`                                    | `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `CRON_SECRET` (plus `GITHUB_` / `FACEBOOK_` client secrets and `SMTP_*` when used) |
-| `apps/dashboard`                              | `DATABASE_URL`, `BETTER_AUTH_SECRET`                                                                                                                                                                      |
-| `apps/admin`                                  | `DATABASE_URL`, `BETTER_AUTH_SECRET`                                                                                                                                                                      |
+| `apps/api`                                    | `DATABASE_URL`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `RESEND_FROM`, `CRON_SECRET`, `TURNSTILE_SECRET_KEY`, AI keys (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_GENERATIVE_AI_API_KEY` / `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY`) + `AI_BYOK_MASTER_KEY`, billing keys (`STRIPE_*` / `PAYPAL_*` / `POLAR_*` / `FREEMIUS_*`), `RESEND_WEBHOOK_SECRET`, `RESEND_VERIFIED_DOMAINS`, `CRON_HEARTBEAT_URL` (plus `GITHUB_` / `FACEBOOK_` client secrets and `SMTP_*` when used). Vars (in `wrangler.jsonc`, not secrets): `BETTER_AUTH_URL`, `TRUSTED_PROXY_IPS`, `COOKIE_DOMAIN` |
+| `apps/dashboard`                              | `DATABASE_URL`, `BETTER_AUTH_SECRET`. Vars (in `wrangler.jsonc`, not secrets): `BETTER_AUTH_URL`, `COOKIE_DOMAIN`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `apps/admin`                                  | `DATABASE_URL`, `BETTER_AUTH_SECRET`. Vars (in `wrangler.jsonc`, not secrets): `BETTER_AUTH_URL`, `COOKIE_DOMAIN`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `apps/marketing`, `apps/docs`, `apps/updates` | None (static content only)                                                                                                                                                                                |
 
 ## Production URLs
@@ -178,13 +182,69 @@ rerun `pnpm cf-typegen` after changing any `wrangler.jsonc`. CI runs
 it in the `build-cf` job. No code imports `CloudflareEnv` yet; the
 files exist so Worker env access can be typed when it is needed.
 
+## Scheduled cron trigger
+
+The email-outbox cron (`GET /api/cron/email-outbox` on the api worker)
+is driven by a seventh, standalone worker — **not** by a `triggers`
+block on any of the six app workers, and not by Vercel Cron anymore.
+
+| Worker | Source | Schedule | Calls |
+| ------ | ------ | -------- | ----- |
+| `sendcms-cron-trigger` | `services/cron-trigger/` | `*/5 * * * *` (every 5 min) | `GET https://api.sendcms.bond/api/cron/email-outbox` with `Authorization: Bearer <CRON_SECRET>` |
+
+Why a separate worker: a Cloudflare Cron Trigger invokes directly with
+no HTTP request and therefore no header, and the cron route requires
+the bearer header. The trigger worker is just an HTTP caller — it
+supplies the header and logs the result. It also sends an
+`X-Cron-Trigger: CLOUDFLARE_CRON` header so the route records the run
+as `CLOUDFLARE_CRON` (rather than the default `VERCEL_CRON`) on the
+`CronRun` row. The alternative (a `triggers` block on the api worker
+itself) was not chosen: `@opennextjs/cloudflare` support for a
+scheduled handler on the OpenNext worker is unverified.
+
+The trigger holds no state and no database connection: it never
+imports `@sendcms/database` or any Next.js code. One tick runs the
+route's five steps (outbox drain, AI re-score, AI digests,
+subscription expiry, missed-notification reconcile) and the route
+still pings the dead-man's-switch heartbeat from inside
+`runEmailOutboxCron` — the trigger path needs no separate wiring.
+
+Secrets: `CRON_SECRET` on the trigger worker, the **same value** as
+the api worker's (owner sets it in the dashboard or with
+`wrangler secret put CRON_SECRET` from `services/cron-trigger/`).
+`CRON_URL` is a plain var in `services/cron-trigger/wrangler.jsonc`
+(default `https://api.sendcms.bond/api/cron/email-outbox`) — point it
+at a staging api host for non-production deploys. A failed tick logs
+one error line and returns; the next tick (5 min later) retries the
+drain, and the outbox retry ladder paces the jobs themselves. Watch
+live runs with `wrangler tail`.
+
+Do not stop the Vercel cron until 2 consecutive Workers-triggered
+runs succeed with all five steps green (migration plan §2, Phase 4
+step 6). During the overlap both schedulers drain the same outbox —
+the atomic claim (`claimEmailJob`, PENDING → SENDING in one write)
+prevents double-send, but `CronRun` rows will double.
+
+Deploy (owner-side):
+
+```bash
+cd services/cron-trigger
+wrangler secret put CRON_SECRET   # same value as the api worker
+wrangler deploy
+```
+
 ## What does NOT deploy here
 
 - **The email worker** (`services/email-worker`) is a long-running Node
-  process — it does not run on Cloudflare Workers. Its production
-  hosting is a separate decision (a VM/VPS process, or a scheduled
-  trigger); the cron route (`GET /api/cron/email-outbox`) stays the
-  hosted drain until then.
+  process — it does not run on Cloudflare Workers. **Verdict (Q2
+  decision, 2026-12-10, owner-approved, cron-route-only): retired
+  from production hosting.** The cron route
+  (`GET /api/cron/email-outbox`) is the production drain, driven by
+  the scheduled trigger worker (`services/cron-trigger`, every 5 min —
+  see [Scheduled cron trigger](#scheduled-cron-trigger)). The worker
+  is kept for local dev (`pnpm dev`) and Docker only — its
+  `GET /health` endpoint (port 3005) ceases to exist in production,
+  and the 30 s poll cadence goes away with it.
 - **The old `open-remark` worker** in the dashboard is the pre-SendCMS
   deployment — delete it once the `sendcms` worker is live (owner
   step, unchanged from the pre-migration deployment notes).

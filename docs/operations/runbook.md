@@ -47,19 +47,24 @@ share the Images binding and the self-reference service binding
 (`WORKER_SELF_REFERENCE` → the worker's own name).
 
 The **email worker** (`services/email-worker`) does **not** deploy to
-Cloudflare Workers — it is a long-running Node process (`GET /health`
-on `WORKER_PORT`, default 3005 — the worker's own health endpoint, not
-the api app's `GET /api/health` — see
-[Deployment](../deployment.md#health-checks) for all three health
-endpoints. It polls the outbox every
-`WORKER_POLL_INTERVAL_MS`, default 30 s; each poll is bounded by
-`WORKER_POLL_TIMEOUT_MS`, default 300_000 (5 min — a hung poll is
-abandoned so the next poll can run instead of wedging the worker
-forever); graceful SIGTERM/SIGINT shutdown). Its production hosting is a separate decision. Until it is
-hosted, the cron route (`GET /api/cron/email-outbox`) is the hosted
-drain for failed deliveries — on Vercel Hobby it runs **once daily**
-(`0 0 * * *`); the every-5-minutes schedule (`*/5 * * * *`) is the
-target when the plan allows it (see
+Cloudflare Workers — it is a long-running Node process. **Production
+verdict (Q2 decision, 2026-12-10, owner-approved, cron-route-only):
+the worker is retired from production hosting.** The cron route
+(`GET /api/cron/email-outbox`) is the production drain, driven by
+the Workers scheduled trigger (every 5 min). The worker's
+`GET /health` endpoint on `WORKER_PORT` (default 3005) **ceases to
+exist in production** — do not look for it on any production host
+or uptime monitor; the api app's `GET /api/health` is the only
+production health endpoint (see
+[Deployment](../deployment.md#health-checks)). The worker is kept
+for local dev (`pnpm dev`) and Docker only, where it still polls
+the outbox every `WORKER_POLL_INTERVAL_MS` (default 30 s; each poll
+bounded by `WORKER_POLL_TIMEOUT_MS`, default 300_000 — a hung poll
+is abandoned so the next poll can run instead of wedging the worker
+forever; graceful SIGTERM/SIGINT shutdown) and still serves
+`GET /health` on its port. On Vercel Hobby the cron route runs
+**once daily** (`0 0 * * *`); the every-5-minutes schedule
+(`*/5 * * * *`) is the target on Workers (see
 [Deployment](../deployment.md#email-outbox-cron)). On Vercel the
 `Authorization: Bearer <CRON_SECRET>` header is sent automatically
 when `CRON_SECRET` is set — no proxy needed; an external scheduler
@@ -116,7 +121,7 @@ flowchart TB
     Send["Send via Resend → SMTP → none"]
     Sent["SENT"]
     Fail["FAILED + backoff\n1m / 5m / 15m / 1h / 4h (6 attempts)"]
-    Cron["Cron route (every 5 min, or daily on Hobby)\n+ email worker (every 30 s)"]
+    Cron["Cron route (every 5 min, or daily on Hobby)\n+ email worker every 30 s (local dev / Docker only)"]
 
     Save --> Enqueue --> Claim --> Send
     Send -- "ok" --> Sent
@@ -137,10 +142,12 @@ flowchart TB
    log (Requeue button on the FAILED tab). It is not "never lost"
    without that human step.
 3. The cron route and the email worker both drain the same outbox
-   (`processEmailOutbox({ limit })`); the worker polls every 30 s,
-   the cron once daily on Hobby (every 5 min when the plan allows
-   it). Either can run alone;
-   running both is safe (claiming is atomic). On the Hobby plan the
+   (`processEmailOutbox({ limit })`); the worker polls every 30 s
+   (local dev / Docker only), the cron once daily on Hobby (every 5 min
+   on Workers). Either can run alone;
+   running both is safe (claiming is atomic). In production the worker
+   no longer runs (Q2 decision, 2026-12-10 — cron-route-only), so the
+   cron route is the only production drain. On the Hobby plan the
    cron runs only once daily (`0 0 * * *`, owner decision
    2026-11-20) — it is the _fallback_ drain, not the prompt path:
    with the worker running, a job is normally sent within one poll
@@ -404,7 +411,7 @@ one.
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Submissions not arriving in the inbox                        | The api worker's logs; then the `Submission` table (was it saved?) vs the `EmailJob` table (was the notification enqueued?). A 201 with no inbox row means the save failed — check the submit route's `scope: "submissions"` error.                                                                                      |
 | AI re-scoring / digests never run (cron returns zero counts) | The `ai-spam-rescore` / `ai-digest` flags in `/admin/features` — both are seeded **disabled** and gate their jobs (missing/disabled = job off, by design). Enable with a reason once a platform AI key is configured. See [Deployment](../deployment.md#ai-background-jobs).                                             |
-| Emails not arriving                                          | `EmailJob` rows for the form (stuck `PENDING` = the drain isn't running — check the cron schedule / worker health; `FAILED` = provider error, read the job's error). Then the Resend dashboard.                                                                                                                          |
+| Emails not arriving                                          | `EmailJob` rows for the form (stuck `PENDING` = the drain isn't running — check the cron schedule / trigger runs (the worker's `GET /health` on port 3005 no longer exists in production — the cron route is the drain); `FAILED` = provider error, read the job's error). Then the Resend dashboard.                                                                                                                          |
 | Sign-in fails with 403                                       | `BETTER_AUTH_URL` vs the request `Origin` (the api app's URL must match) and `TRUSTED_ORIGINS` (must include the dashboard and admin apps' URLs).                                                                                                                                                                        |
 | Verification link lands on the wrong host                    | `NEXT_PUBLIC_DASHBOARD_URL` (the callback URL is built from it on the server).                                                                                                                                                                                                                                           |
 | Dashboard shows a 500 on `/sign-in`                          | The callback-URL helper falls back to `NEXT_PUBLIC_DASHBOARD_URL` during SSR — check it is set.                                                                                                                                                                                                                          |
@@ -504,7 +511,7 @@ does not exist.)
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Database (single Prisma Postgres, one `DATABASE_URL`, no replica)             | Full platform outage: api, dashboard, and admin all need the DB for every request. Submissions cannot be saved; sign-in cannot work.                                                | Restore from backup (see "Backups and point-in-time recovery" above — **status still NOT CONFIRMED**: no backup schedule or PITR window is verified for the production database, and no restore has ever been tested). Until that is confirmed, the fallback is an owner-side `pg_dump -Fc` restore to a new database and a `DATABASE_URL` rotation in the deployment env. | **RTO: hours** (manual restore + env rotation + redeploy). **RPO: last verified backup** — unquantified until the backup story is confirmed; treat as "up to a day of writes" in the worst case. |
 | Vercel region loss (all six apps on Vercel, default region, no `regions` key) | The affected app(s) are unreachable until Vercel recovers or reroutes; there is no second region to fail over to.                                                                   | None in-repo: wait for Vercel. The Cloudflare Workers path (Phase 10, per-app `wrangler.jsonc`) is a separate deployment target, not a live standby — failing over to it is a manual redeploy, not a switch.                                                                                                                                                               | **RTO: provider-dependent (hours). RPO: n/a** (stateless apps; no data lives in the region).                                                                                                     |
-| Email worker loss (standalone Node process, or the cron drain)                | No new failure for submissions (they still save, 201) — but notification emails stop: jobs sit `PENDING` in the outbox. The cron route (once daily on Hobby) is the fallback drain. | Restart the worker process, or trigger the cron route manually (`GET /api/cron/email-outbox` with `Bearer <CRON_SECRET>`). Check `oldestPendingAgeMinutes` on the admin health page to confirm the drain caught up.                                                                                                                                                        | **RTO: minutes** once noticed — but detection is manual (no alerting; see the runbook symptom table). **RPO: none** — queued jobs are durable in the DB and send on the next drain.              |
+| Email drain loss (cron route / Workers trigger — no worker process in production)                | No new failure for submissions (they still save, 201) — but notification emails stop: jobs sit `PENDING` in the outbox. In production the cron route (Workers trigger, every 5 min) is the only drain — there is no worker process to fall back to. | Trigger the cron route manually (`GET /api/cron/email-outbox` with `Bearer <CRON_SECRET>`). (Restarting the worker process applies only to local dev / Docker, where the worker still runs.) Check `oldestPendingAgeMinutes` on the admin health page to confirm the drain caught up.                                                                                                                                                        | **RTO: minutes** once noticed — but detection is manual (no alerting; see the runbook symptom table). **RPO: none** — queued jobs are durable in the DB and send on the next drain.              |
 | Payment / email provider loss (Stripe / PayPal / Resend)                      | Checkouts (that provider) or outbound mail fail; the rest of the platform keeps working.                                                                                            | Wait for the provider; no local failover exists (there is no automatic provider fallback for checkout or mail). Failed checkouts are retried by the customer; failed mail retries from the outbox.                                                                                                                                                                         | **RTO: provider-dependent. RPO: none** (no platform data is lost).                                                                                                                               |
 
 **Accepted risk (owner decision to record, Wave 11):** single region,

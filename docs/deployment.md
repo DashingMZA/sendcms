@@ -222,7 +222,7 @@ Three different health endpoints exist — do not confuse them:
 | ---------------------- | ----------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`      | api app                 | none | Cheap liveness: `{ "status": "ok", "uptimeSeconds": <seconds> }`. Touches no database, no service, no I/O — a dead database cannot fail it. Point load-balancer / orchestrator liveness checks here.                                                                             |
 | `GET /api/health/deep` | api app                 | none | Proves the database is reachable: `{ "status": "ok" \| "error", "database": "connected" \| "disconnected", "latencyMs": <ms>, "timestamp": "<ISO>", "lastCronRun": <ISO \| null> }`. Use where the DB signal matters (docker-compose and `render.yaml` healthchecks point here). |
-| `GET /health`          | standalone email worker | none | The worker's health on `WORKER_PORT` (default 3005): polling state, the last run's counts, and the last error. A different service on a different port — not the api app's `/api/health`.                                                                                        |
+| `GET /health`          | standalone email worker | none | The worker's health on `WORKER_PORT` (default 3005): polling state, the last run's counts, and the last error. A different service on a different port — not the api app's `/api/health`. Local dev + Docker only — not a production endpoint: the worker is retired from production hosting (Q2 decision, 2026-12-10); the cron route is the production drain.                                                                                        |
 
 ## Email outbox cron
 
@@ -234,25 +234,69 @@ GET /api/cron/email-outbox
 Authorization: Bearer <CRON_SECRET>
 ```
 
-It processes up to 100 due jobs per call. The root `vercel.json`
-schedules it **once daily** (`0 0 * * *`, midnight UTC) — the Hobby
-plan allows one cron per day, and the owner chose to stay on Hobby
-for now (2026-11-20). To go faster later, change the schedule back
-to `*/5 * * * *` (or use an external cron service) when the plan
-allows it.
+The route runs the full five-step cycle (outbox drain, AI re-score,
+AI digests, subscription expiry, missed-notification reconcile) and
+processes up to 25 due jobs per step. It pings the dead-man's-switch
+heartbeat from inside `runEmailOutboxCron`, so the heartbeat fires
+on every trigger path — Vercel cron, manual run, and the Workers
+trigger alike.
 
 Effective retry timing follows the drain, not the ladder alone: the
 retry ladder is 1m / 5m / 15m / 1h / 4h over 6 attempts, but with a
 once-daily drain a failed job's `nextAttemptAt` passes hours before
 the next invocation, so attempts happen on consecutive days and the
 job goes terminal `FAILED` after 6 days. With the standalone worker
-running (every 30 s) or a 5-minute cron, the ladder paces as written.
+running (every 30 s, local dev / Docker only) or a 5-minute cron, the
+ladder paces as written. In production the worker no longer runs (Q2
+decision, 2026-12-10 — cron-route-only), so the 5-minute Workers
+trigger is the drain that paces the ladder.
 
 ```json
 {
   "crons": [{ "path": "/api/cron/email-outbox", "schedule": "0 0 * * *" }]
 }
 ```
+
+The root `vercel.json` schedules the route **once daily**
+(`0 0 * * *`, midnight UTC) — the Hobby plan allows one cron per
+day, and the owner chose to stay on Hobby for now (2026-11-20).
+**Do not stop the Vercel cron until 2 consecutive
+Workers-triggered runs succeed with all five steps green**
+(migration plan §2, Phase 4 step 6). During the overlap both
+schedulers drain the same outbox — the atomic claim
+(`claimEmailJob`, PENDING → SENDING in one write) prevents
+double-send, but `CronRun` rows will double.
+
+### The Cloudflare cron trigger (Phase 4)
+
+The production drain after the Workers cutover is a standalone
+scheduled worker (`services/cron-trigger/`, worker name
+`sendcms-cron-trigger`), because a Cloudflare Cron Trigger invokes
+directly with no HTTP request and therefore no header, and the
+route requires the bearer header. The trigger worker runs on a
+5-minute schedule (`*/5 * * * *` in its `wrangler.jsonc`) and
+fetches the route with `Authorization: Bearer <CRON_SECRET>` (the
+same value as the api worker's `CRON_SECRET`). The target URL is a
+plain var, `CRON_URL` (default
+`https://api.sendcms.bond/api/cron/email-outbox`); point it at a
+staging api host for non-production deploys. The trigger worker
+holds no state and no database connection: it never imports
+`@sendcms/database` or any Next.js code.
+
+Deploy (owner-side):
+
+```bash
+cd services/cron-trigger
+wrangler secret put CRON_SECRET   # same value as the api worker
+wrangler deploy
+```
+
+A failed tick logs one error line and returns; the next tick (5 min
+later) retries the drain, and the outbox retry ladder paces the jobs
+themselves. Watch live runs with `wrangler tail`. The email worker
+(`services/email-worker`) is kept for local dev (`pnpm dev`) and
+Docker only — its `GET /health` endpoint (port 3005) ceases to exist
+in production, and the 30 s poll cadence goes away with it.
 
 ⚠️ **The route needs the `Authorization` header.** On Vercel, setting
 `CRON_SECRET` makes Vercel send `Authorization: Bearer <CRON_SECRET>`
@@ -261,6 +305,7 @@ scheduler must send the header itself, and a Cloudflare Cron Trigger
 invokes directly with no HTTP (and therefore no header). Without the
 header the route answers 401; without `CRON_SECRET` set at all it
 answers 503. (See [Email notifications](email-notifications.md).)
+
 
 ### AI background jobs
 
@@ -443,6 +488,18 @@ build` (also in each `wrangler.jsonc`'s `build.command` and as that
   lookup hits Prisma), so it is not edge-safe; keep the OpenNext
   Node.js compat flag on.
 - The email worker (`services/email-worker`) does not deploy to
-  Cloudflare Workers — it is a long-running Node process. Its
-  production hosting is a separate decision; the cron route
-  (`GET /api/cron/email-outbox`) stays the hosted drain until then.
+  Cloudflare Workers — it is a long-running Node process. **Q2
+  decision, 2026-12-10 (owner-approved, cron-route-only): the
+  worker is retired from production hosting.** The cron route
+  (`GET /api/cron/email-outbox`) is the production drain, driven
+  by the Workers scheduled trigger (every 5 min, Phase 4 of the
+  migration plan — see
+  [admin-control-plane/cloudflare-workers-migration-plan.md](admin-control-plane/cloudflare-workers-migration-plan.md)).
+  The worker is kept for local dev (`pnpm dev`) and Docker
+  (`docker-compose.yml` worker service) only — its `GET /health`
+  endpoint (port 3005) ceases to exist in production, and the
+  30 s poll cadence (with `CronRun` rows written only on failed
+  polls) goes away with it. Notification latency in production
+  becomes the trigger cadence plus the submit route's immediate
+  `after()` drain. Reconcile (step 5 of the cron route) runs only
+  on the trigger path.

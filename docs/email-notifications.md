@@ -114,7 +114,7 @@ translated.
 
 ## Cron worker
 
-`GET /api/cron/email-outbox` processes up to 100 due jobs. Auth is a
+`GET /api/cron/email-outbox` processes up to 25 due jobs per step (outbox, rescore, digest, reconcile each cap at 25; see `packages/modules/cron/src/service.ts:36-39`). Auth is a
 shared secret: the scheduler sends
 `Authorization: Bearer <CRON_SECRET>`. Without `CRON_SECRET` the
 route answers 503; without the header it answers 401.

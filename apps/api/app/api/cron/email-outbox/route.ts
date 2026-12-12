@@ -2,6 +2,10 @@ import { NextRequest } from "next/server"
 import { runEmailOutboxCron } from "@sendcms/cron"
 import { isValidBearerToken } from "@sendcms/security"
 import { ApiError, handleApiError, ok } from "@sendcms/api-client"
+import {
+  CRON_TRIGGER_CLOUDFLARE,
+  CRON_TRIGGER_HEADER,
+} from "@sendcms/shared/constants"
 
 // Email outbox worker (Phase 9). Hit on a schedule by the platform
 // cron (Vercel Cron / Cloudflare Cron Triggers) — see
@@ -25,10 +29,25 @@ export const maxDuration = 60
 export async function GET(req: NextRequest) {
   try {
     requireCronSecret(req)
-    return ok(await runEmailOutboxCron())
+    return ok(
+      await runEmailOutboxCron({}, { trigger: resolveCronTrigger(req) })
+    )
   } catch (err) {
     return handleApiError(err)
   }
+}
+
+// The Cloudflare cron-trigger worker identifies itself with the
+// X-Cron-Trigger header so its runs are recorded as CLOUDFLARE_CRON
+// (Phase 4, Q3 — record the trigger value from day one). Anything
+// else — including the Vercel cron, which sends no such header —
+// records VERCEL_CRON.
+function resolveCronTrigger(
+  req: NextRequest
+): "CLOUDFLARE_CRON" | "VERCEL_CRON" {
+  return req.headers.get(CRON_TRIGGER_HEADER) === CRON_TRIGGER_CLOUDFLARE
+    ? "CLOUDFLARE_CRON"
+    : "VERCEL_CRON"
 }
 
 // Cron auth: a shared secret, `Authorization: Bearer <CRON_SECRET>`.

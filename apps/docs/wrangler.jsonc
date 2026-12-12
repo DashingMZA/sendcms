@@ -12,10 +12,9 @@
   "build": {
     "command": "pnpm --filter @sendcms/database db:generate && npx @opennextjs/cloudflare build",
   },
-  // Dynamic Next.js App Router app (SSR + API routes + Prisma +
-  // Better Auth), so it cannot run as plain static assets — the
-  // Worker entry below serves it, and `.open-next/assets` holds
-  // only the static files.
+  // Static content app — no database connection, no secrets — but
+  // it still builds through OpenNext, so the Worker entry below
+  // serves it, and `.open-next/assets` holds the static files.
   "main": ".open-next/worker.js",
   "assets": {
     "binding": "ASSETS",
